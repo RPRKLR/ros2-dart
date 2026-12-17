@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 (unreleased)
+## 0.5.0
 
 Everything below was checked against real bridges, rosbridge 2.7.1 on Jazzy
 and 4.2.1 on Lyrical, with a control showing the failure each change
