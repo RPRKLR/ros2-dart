@@ -1,0 +1,6 @@
+tags:
+  # Golden animation frames that feed the README GIFs; see CI.
+  animation:
+  # Against a live rosbridge; see test/real/.
+  real-bridge:
+    skip: "needs a live rosbridge: run with --run-skipped -t real-bridge"

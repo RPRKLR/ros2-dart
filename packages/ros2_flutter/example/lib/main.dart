@@ -1,5 +1,6 @@
 // A robot control panel: telemetry, camera, lidar and teleop; Nav2 goals
-// picked on the map; and the robot's diagnostics.
+// picked on the map; the robot's diagnostics; a 3D view; and a small
+// debugger for topics, tf and /rosout.
 //
 // On the robot:
 //   ros2 launch rosbridge_server rosbridge_websocket_launch.xml
@@ -8,9 +9,11 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:ros2_flutter/ros2_flutter.dart';
+import 'package:ros2_flutter/viz.dart';
 import 'package:ros2_msgs_common/ros2_msgs_common.dart';
 
 import 'health.dart';
+import 'inspect.dart';
 import 'navigation.dart';
 
 void main() {
@@ -52,6 +55,10 @@ class _ControlPanelState extends State<ControlPanel> {
   int _tab = 0;
   NavigationSession? _navigation;
 
+  /// Per robot too: the 3D view's displays, and /rosout collected so far.
+  VizScene? _scene;
+  RosLogStore? _logs;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -61,12 +68,18 @@ class _ControlPanelState extends State<ControlPanel> {
     if (!identical(client, _navigation?.client)) {
       _navigation?.dispose();
       _navigation = NavigationSession(client);
+      _scene?.dispose();
+      _scene = VizScene(client);
+      _logs?.dispose();
+      _logs = RosLogStore(client);
     }
   }
 
   @override
   void dispose() {
     _navigation?.dispose();
+    _scene?.dispose();
+    _logs?.dispose();
     super.dispose();
   }
 
@@ -90,6 +103,8 @@ class _ControlPanelState extends State<ControlPanel> {
           return switch (_tab) {
             1 => NavigatePage(session: _navigation!),
             2 => const HealthPage(),
+            3 => RosVizView(scene: _scene!),
+            4 => InspectPage(logs: _logs!),
             _ => const DrivePage(),
           };
         },
@@ -102,6 +117,9 @@ class _ControlPanelState extends State<ControlPanel> {
           NavigationDestination(icon: Icon(Icons.map), label: 'Navigate'),
           NavigationDestination(
               icon: Icon(Icons.monitor_heart), label: 'Health'),
+          NavigationDestination(icon: Icon(Icons.view_in_ar), label: '3D'),
+          NavigationDestination(
+              icon: Icon(Icons.manage_search), label: 'Inspect'),
         ],
       ),
     );

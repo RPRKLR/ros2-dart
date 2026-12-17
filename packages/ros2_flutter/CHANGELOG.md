@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.5.0 (unreleased)
+
+Requires `ros2_client` 0.5.0.
+
+**New: a 3D view**, in `package:ros2_flutter/viz.dart`. `RosVizView` draws
+a `VizScene` in an orbit camera, RViz-like: grid, tf, point clouds, laser
+scans, maps and costmaps, paths, poses (stamped, with covariance, odometry),
+pose arrays, polygons and markers, with a displays panel to add, hide,
+rate-limit and configure them, a top-down view, follow, pause and a floor
+measuring tool. Each display:
+
+* subscribes only while shown, with `QosProfile.auto`, so there is no
+  "latched" setting to get wrong;
+* shows its rate and bandwidth from `statsFor`, and when it stays silent
+  says why from `diagnoseTopic`: nothing publishes it, another type, or most
+  likely QoS;
+* draws a sensor message where the sensor was when it measured, through
+  `TfBuffer.lookupWithFallback`.
+
+An app adds its own kinds of display: `VizDisplayKind.robotModel` draws its
+robot as boxes from joint states. `VizScene.toJson` and `restore` save the
+set-up, wherever the app keeps it. Drawn on a `Canvas`, so there is no depth
+buffer: later layers are on top, marker meshes are not drawn, and spheres
+and cylinders are boxes. Checked against rosbridge 4.2.1 with a latched map
+published before the view opened, a 25 Mbit/s point cloud and a laser scan
+through a real tf tree: `test/real/real_viz_test.dart`, skipped unless asked
+for.
+
+**New widgets:**
+
+* `RosMessageView`: a topic as `ros2 topic echo` shows it, with rate,
+  bandwidth, pause and copy, long arrays shortened, and numbers that report
+  their path when tapped, for plotting. `formatMessage`, `messageRows`,
+  `valueAt` and `pathLabel` are exported for an app's own views.
+* `RosTfTreeView`: the tf tree with each frame's transform and update rate,
+  frames whose publisher stopped, and a warning when the tree is split.
+* `RosLogStore` and `RosLogView`: `/rosout`, filtered by level and text.
+* `RosTopicPicker` and `showRosTopicPicker`: the robot's topics, filtered by
+  type and by text.
+
+**Changed: `RosConnection` defaults to CBOR**, as `Ros2Client` does. Until
+now `RosConnection(uri:)` quietly used JSON, which sends `inf` and `nan`
+alike as `null` and `uint8[]` as base64, a quarter larger. Types CBOR cannot
+carry still come as JSON, by `ros2_client`'s own fallback.
+
+The example gains a 3D tab and an Inspect tab for topics, tf and logs.
+
 ## 0.4.0
 
 Requires `ros2_client` 0.4.0.
