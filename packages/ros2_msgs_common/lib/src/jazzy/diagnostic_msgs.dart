@@ -340,11 +340,13 @@ void registerDiagnosticMsgs() {
     rosType: 'diagnostic_msgs/msg/DiagnosticArray',
     fromJson: DiagnosticArray.fromJson,
     toJson: _toJson,
+    cborSafe: false,
   ));
   MessageRegistry.register(const MessageCodec<DiagnosticStatus>(
     rosType: 'diagnostic_msgs/msg/DiagnosticStatus',
     fromJson: DiagnosticStatus.fromJson,
     toJson: _toJson,
+    cborSafe: false,
   ));
   MessageRegistry.register(const MessageCodec<KeyValue>(
     rosType: 'diagnostic_msgs/msg/KeyValue',
@@ -370,6 +372,7 @@ void registerDiagnosticMsgs() {
     rosType: 'diagnostic_msgs/msg/SelfTest_Response',
     fromJson: SelfTestResponse.fromJson,
     toJson: _toJson,
+    cborSafe: false,
   ));
   ServiceRegistry.register(
       const ServiceCodec<AddDiagnosticsRequest, AddDiagnosticsResponse>(

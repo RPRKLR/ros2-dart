@@ -20,7 +20,9 @@ PACKAGES=(
   control_msgs
   diagnostic_msgs
   lifecycle_msgs
+  map_msgs
   nav2_msgs
+  rcl_interfaces
   shape_msgs
   tf2_msgs
   visualization_msgs

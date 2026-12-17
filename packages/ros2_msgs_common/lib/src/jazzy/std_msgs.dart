@@ -1073,11 +1073,13 @@ void registerStdMsgs() {
     rosType: 'std_msgs/msg/Byte',
     fromJson: Byte.fromJson,
     toJson: _toJson,
+    cborSafe: false,
   ));
   MessageRegistry.register(const MessageCodec<ByteMultiArray>(
     rosType: 'std_msgs/msg/ByteMultiArray',
     fromJson: ByteMultiArray.fromJson,
     toJson: _toJson,
+    cborSafe: false,
   ));
   MessageRegistry.register(const MessageCodec<Char>(
     rosType: 'std_msgs/msg/Char',
