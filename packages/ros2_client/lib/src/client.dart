@@ -242,6 +242,10 @@ final class Ros2Client {
 
   /// One per topic with a bridge subscription, for [statsFor].
   final Map<String, TopicCounter> _topicCounters = {};
+
+  /// The latest messages of each transient-local bridge subscription, up to
+  /// its depth, as received: what a listener joining later is owed.
+  final Map<String, List<Map<String, Object?>>> _latched = {};
   int _probesUnanswered = 0;
   RosPublisher<JsonMessage>? _probe;
 
@@ -684,8 +688,23 @@ final class Ros2Client {
         _listeners
             .putIfAbsent(topic, () => [])
             .add(listener as _Listener<Object?>);
-        if (_bridgeSubscriptions.containsKey(topic)) return;
+        if (_bridgeSubscriptions.containsKey(topic)) {
+          // The bridge keeps one subscription per topic and sends a latched
+          // message once, so a listener joining later would never see it.
+          // Replay what this client holds, as a transient-local subscriber
+          // is owed.
+          final held = _latched[topic];
+          if (held != null && _isTransientLocal(listener.subscribeCommand)) {
+            final depth = _depthOf(listener.subscribeCommand);
+            final from = held.length > depth ? held.length - depth : 0;
+            for (final body in held.sublist(from)) {
+              listener.deliver(body, _emitStatus);
+            }
+          }
+          return;
+        }
         _bridgeSubscriptions[topic] = listener.subscribeCommand;
+        if (_isTransientLocal(listener.subscribeCommand)) _latched[topic] = [];
         _topicCounters[topic] = TopicCounter(topic, throttleRate: throttleRate);
         if (fragmentSize != null) _fragmenting = true;
         _send(listener.subscribeCommand);
@@ -701,6 +720,7 @@ final class Ros2Client {
         if (remaining != null && remaining.isNotEmpty) return;
         _listeners.remove(topic);
         _topicCounters.remove(topic);
+        _latched.remove(topic);
         // The bridge knows the topic by the id of whichever listener came
         // first, which need not be this one.
         final bridgeSub = _bridgeSubscriptions.remove(topic);
@@ -1118,6 +1138,12 @@ final class Ros2Client {
     }
   }
 
+  static bool _isTransientLocal(Map<String, Object?>? command) =>
+      (command?['qos'] as Map?)?['durability'] == 'transient_local';
+
+  static int _depthOf(Map<String, Object?>? command) =>
+      ((command?['qos'] as Map?)?['depth'] as int?) ?? 1;
+
   void _assertWritable(String what) {
     if (readOnly) throw ReadOnlyClientError(what);
   }
@@ -1290,6 +1316,12 @@ final class Ros2Client {
     final body = message['msg'];
     if (body is! Map<String, Object?>) return;
     _topicCounters[topic]?.record(_frameBytes);
+    final held = _latched[topic];
+    if (held != null) {
+      held.add(body);
+      final depth = _depthOf(_bridgeSubscriptions[topic]);
+      if (held.length > depth) held.removeRange(0, held.length - depth);
+    }
 
     // Copy: a listener cancelling mid-dispatch must not mutate the iteration.
     for (final listener in List<_Listener<Object?>>.from(listeners)) {

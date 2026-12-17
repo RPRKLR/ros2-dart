@@ -126,6 +126,38 @@ void main() {
     });
   });
 
+  testWidgets('the 3D view gets static frames another listener already has', (
+    tester,
+  ) async {
+    await pump(tester, const RosTfTreeView());
+    transport.publish('/tf_static', {
+      'transforms': [
+        {
+          'header': {
+            'stamp': {'sec': 0, 'nanosec': 0},
+            'frame_id': 'base_link',
+          },
+          'child_frame_id': 'laser',
+          'transform': {
+            'translation': {'x': 0.2, 'y': 0.0, 'z': 0.0},
+            'rotation': {'x': 0.0, 'y': 0.0, 'z': 0.0, 'w': 1.0},
+          },
+        },
+      ],
+    });
+    await tester.pump();
+
+    final scene = VizScene(client, displays: []);
+    addTearDown(scene.dispose);
+    await tester.pump();
+    expect(scene.tf.buffer.parentOf('laser'), 'base_link');
+
+    scene.paused = true;
+    scene.paused = false;
+    await tester.pump();
+    expect(scene.tf.buffer.parentOf('laser'), 'base_link');
+  });
+
   group('VizScene', () {
     test('saves and restores, custom kinds included', () {
       List<SceneBox> body(RosTransform base, JointState? joints) => [
@@ -180,6 +212,28 @@ void main() {
         ['pose', 'position', 'x'],
       ]);
       expect(pathLabel(tapped.single), 'pose.position.x');
+    });
+
+    testWidgets('asks for JSON for a type it has no codec for', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        const RosMessageView(
+          topic: '/diag',
+          type: 'diagnostic_msgs/msg/DiagnosticArray',
+        ),
+      );
+      await pump(
+        tester,
+        const RosMessageView(topic: '/odom', type: 'nav_msgs/msg/Odometry'),
+      );
+      final compression = {
+        for (final f in transport.sent)
+          if (f['op'] == 'subscribe') f['topic']: f['compression'],
+      };
+      expect(compression['/diag'], 'none');
+      expect(compression['/odom'], 'cbor');
     });
 
     test('formatMessage reads like ros2 topic echo', () {

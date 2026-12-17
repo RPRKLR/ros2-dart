@@ -344,4 +344,52 @@ void main() {
       await sub.cancel();
     });
   });
+
+  group('latched topics shared by two listeners', () {
+    String frame(String topic, Object msg) =>
+        jsonEncode({'op': 'publish', 'topic': topic, 'msg': msg});
+
+    test('a later transient-local listener gets what was latched', () async {
+      await connect();
+      final first = <String>[];
+      final a = ros
+          .subscribe<StringMsg>('/latched', qos: QosProfile.transientLocal)
+          .listen((m) => first.add(m.data));
+      await Future<void>.delayed(Duration.zero);
+      bridge.emit(frame('/latched', {'data': 'one'}));
+      bridge.emit(frame('/latched', {'data': 'two'}));
+      await Future<void>.delayed(Duration.zero);
+      expect(first, ['one', 'two']);
+
+      // Joins the existing bridge subscription: the bridge sends nothing new.
+      final second = <String>[];
+      final b = ros
+          .subscribe<StringMsg>('/latched',
+              qos: const QosProfile(
+                  depth: 1, durability: Durability.transientLocal))
+          .listen((m) => second.add(m.data));
+      await Future<void>.delayed(Duration.zero);
+      expect(bridge.opsOf('subscribe'), hasLength(1));
+      // Up to the bridge subscription's depth (transientLocal: 1).
+      expect(second, ['two']);
+      await a.cancel();
+      await b.cancel();
+    });
+
+    test('a volatile topic is not replayed', () async {
+      await connect();
+      final a = ros.subscribe<StringMsg>('/chatter').listen((_) {});
+      await Future<void>.delayed(Duration.zero);
+      bridge.emit(frame('/chatter', {'data': 'old'}));
+      await Future<void>.delayed(Duration.zero);
+      final second = <String>[];
+      final b = ros
+          .subscribe<StringMsg>('/chatter')
+          .listen((m) => second.add(m.data));
+      await Future<void>.delayed(Duration.zero);
+      expect(second, isEmpty);
+      await a.cancel();
+      await b.cancel();
+    });
+  });
 }

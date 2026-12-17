@@ -36,6 +36,7 @@ class VizScene extends ChangeNotifier {
   /// The view's own tf, so that pausing can freeze it without stopping other
   /// users of tf. They share one bridge subscription.
   late TfListener tf;
+  bool _started = false;
   StreamSubscription<Set<String>>? _tfSub;
 
   List<VizDisplay> displays;
@@ -58,7 +59,12 @@ class VizScene extends ChangeNotifier {
   bool _paused = false;
 
   void _listen() {
-    tf = TfListener(client)..start();
+    // After a pause, the same buffer: what was known stays known, static
+    // frames included, and the client replays latched /tf_static to a
+    // listener joining a subscription another one holds.
+    tf = _started ? TfListener(client, buffer: tf.buffer) : TfListener(client);
+    _started = true;
+    tf.start();
     _tfSub = tf.updates.listen((_) => repaint());
   }
 

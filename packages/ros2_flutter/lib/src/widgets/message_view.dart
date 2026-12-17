@@ -84,8 +84,17 @@ class _RosMessageViewState extends State<RosMessageView> {
     _latest = _shown = null;
     _diagnosis = null;
     _since = DateTime.now();
+    // A type without a registered codec might hold a `byte` field, which
+    // rosbridge drops in CBOR, and nothing here can tell; an echo view is
+    // not worth that risk, so such types come as JSON.
+    final type = widget.type;
+    final known = type != null && MessageRegistry.byRosType(type) != null;
     _sub = _client!
-        .subscribeJson(widget.topic, type: widget.type)
+        .subscribeJson(
+      widget.topic,
+      type: type,
+      compression: known ? null : Compression.none,
+    )
         .listen((message) {
       _latest = message.data;
       widget.onMessage?.call(message.data);
