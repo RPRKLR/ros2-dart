@@ -47,6 +47,14 @@ publishes.
   the usual reason a view freezes, shows by its arrival time whatever its
   stamps say.
 
+**Solved: large images "slow" on rosbridge 4.2.1**, open since 0.4.0. It is
+Fast DDS, the default RMW: through the bridge, a best-effort subscription to
+a 640x480 image got nothing, while a reliable one got the full 10 Hz, and on
+Cyclone DDS both did. `FASTDDS_BUILTIN_TRANSPORTS=LARGE_DATA` in the robot's
+environment fixes it; doc/installation.md says so.
+`example/real_sensor_check.dart` subscribes reliably, as its fixture
+publishes, and passes in full again.
+
 * `subscribedType(topic)` says what type a subscription asked for.
 
 ## 0.4.0

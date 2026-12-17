@@ -47,8 +47,12 @@ Future<T> _first<T>(Stream<T> stream) =>
 Future<void> _image(Ros2Client ros, Compression compression) async {
   final label = 'Image ${compression.name}';
   final watch = Stopwatch()..start();
-  final image = await _first(ros.subscribe<RosImage>('/camera/image_raw',
-      qos: QosProfile.sensorData, compression: compression));
+  // Reliable, as sensor_pub.py publishes it. A best-effort subscription to
+  // a message this large gets almost nothing through rosbridge on Fast DDS
+  // unless FASTDDS_BUILTIN_TRANSPORTS=LARGE_DATA is set on the robot; see
+  // doc/installation.md. That is DDS, which this check is not about.
+  final image = await _first(
+      ros.subscribe<RosImage>('/camera/image_raw', compression: compression));
   watch.stop();
 
   check('$label dimensions', image.width == width && image.height == height,
