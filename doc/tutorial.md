@@ -241,6 +241,19 @@ lists the robot's `/diagnostics`, worst first, and marks a component stale
 when it stops reporting. The adapter from `DiagnosticArray` is in the
 `ros2_flutter` README.
 
+### See everything at once
+
+```dart
+import 'package:ros2_flutter/viz.dart';
+
+RosVizView(scene: VizScene(RosConnection.of(context)))
+```
+
+An RViz-like 3D view: the map and costmaps, laser scans, point clouds,
+plans, poses, markers and tf, with a panel to add displays for any topic.
+Each display shows its rate and bandwidth, or why nothing arrives. For a
+single topic, `RosMessageView(topic: '/odom')` is `ros2 topic echo`.
+
 ### Your robot's own message types
 
 No hand-writing required. Generate from source:
@@ -261,15 +274,22 @@ dart run ros2_client:generate -o lib/msgs -r ws://robot.local:9090 my_robot_msgs
 ## Two things that trip everyone up
 
 **QoS mismatch.** A reliable subscriber never matches a best-effort publisher
-and you receive *nothing* — no error, no warning. Sensor topics are almost
-always best-effort:
+and you receive *nothing* — no error, no warning. Rather than guess, let the
+bridge match the publishers:
 
 ```dart
-ros.subscribe<LaserScan>('/scan', qos: QosProfile.sensorData);
+ros.subscribe<LaserScan>('/scan', qos: QosProfile.auto);
 ```
 
-Latched topics like `/map` and `/robot_description` need
-`QosProfile.transientLocal`.
+It is the default for `subscribeJson`. Its limit: the bridge decides on its
+first subscription to a topic, so subscribe to a latched topic such as
+`/map` once its publisher is up, or ask for `QosProfile.transientLocal`.
+
+And when a topic is silent anyway, ask why:
+
+```dart
+print((await ros.diagnoseTopic('/scan')).explanation);
+```
 
 **JSON destroys `inf` and `nan`.** rosbridge serialises every non-finite float
 as `null`, so over plain JSON an out-of-range lidar beam and an invalid one are

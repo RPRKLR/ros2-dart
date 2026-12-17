@@ -13,7 +13,7 @@ class RosConnection extends StatefulWidget {
     required Uri this.uri,
     required this.child,
     this.reconnectPolicy = const ReconnectPolicy(),
-    this.defaultCompression = Compression.none,
+    this.defaultCompression = Compression.cbor,
     this.reconnectOnResume = true,
     super.key,
   })  : client = null,
@@ -35,7 +35,7 @@ class RosConnection extends StatefulWidget {
     super.key,
   })  : uri = null,
         reconnectPolicy = const ReconnectPolicy(),
-        defaultCompression = Compression.none;
+        defaultCompression = Compression.cbor;
 
   /// Set when built with the default constructor.
   final Uri? uri;
@@ -47,6 +47,13 @@ class RosConnection extends StatefulWidget {
   final bool closeClientOnDispose;
   final Widget child;
   final ReconnectPolicy reconnectPolicy;
+
+  /// What subscriptions ask for when they do not say. CBOR, as for
+  /// `Ros2Client`: over JSON rosbridge sends `inf` and `nan` alike as `null`,
+  /// and `uint8[]` as base64, a quarter larger. Until 0.5.0 this defaulted to
+  /// [Compression.none], so `RosConnection(uri:)` quietly got the worse one.
+  ///
+  /// Unused by [RosConnection.withClient], whose client has its own.
   final Compression defaultCompression;
 
   /// Reconnect when the app is resumed from the background.

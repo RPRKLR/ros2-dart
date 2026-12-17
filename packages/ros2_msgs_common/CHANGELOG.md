@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.0 (unreleased)
+
+Requires `ros2_client` 0.5.0.
+
+* **`rcl_interfaces` and `map_msgs`** in every distro: `/rosout`'s `Log`,
+  `ParameterEvent` and the parameter services, and
+  `map_msgs/OccupancyGridUpdate`, which Nav2 publishes on
+  `*/costmap_updates` unless it sends whole costmaps. 260 messages for
+  Humble, 328 for Jazzy, 369 for Lyrical.
+* Every codec of a type holding a `byte` field, such as `DiagnosticArray` and
+  `ParameterEvent`, is registered with `cborSafe: false`, so `ros2_client`
+  subscribes to it in JSON: rosbridge 2.7.1 and 4.2.1 drop it in CBOR.
+* Jazzy's set picks up `control_msgs/JointCommand`, and Lyrical's two new
+  `control_msgs` constants, from their current packages.
+* `tool/regenerate_in_docker.sh` also works with Podman.
+
 ## 0.4.0
 
 Requires `ros2_client` 0.4.0.

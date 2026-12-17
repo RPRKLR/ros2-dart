@@ -23,6 +23,9 @@ final class FakeTransport implements RosTransport {
     if (!_incoming.isClosed) await _incoming.close();
   }
 
+  /// Delivers any frame to the client, such as a service response.
+  void emit(Map<String, Object?> frame) => _incoming.add(jsonEncode(frame));
+
   void publish(String topic, Map<String, Object?> msg) =>
       _incoming.add(jsonEncode({'op': 'publish', 'topic': topic, 'msg': msg}));
 

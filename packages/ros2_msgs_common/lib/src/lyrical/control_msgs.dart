@@ -2934,7 +2934,9 @@ final class ExecuteMotionPrimitiveSequenceResult implements RosMessage {
 
   static const int successful = 0;
   static const int invalidGoal = -1;
+  static const int motionExecutionFailed = -2;
   static const int oldHeaderTimestamp = -3;
+  static const int abortedByDeactivation = -4;
 
   final int errorCode;
   final String errorString;

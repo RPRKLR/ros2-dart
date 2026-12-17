@@ -10,7 +10,10 @@ set -euo pipefail
 
 distro="${1:?usage: $0 <distro>, e.g. humble or jazzy}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-command -v docker >/dev/null || { echo "docker not found" >&2; exit 1; }
+# Docker, or Podman where Docker is not installed: the commands used here are
+# the same in both.
+docker="$(command -v docker || command -v podman)" ||
+  { echo "Neither docker nor podman found" >&2; exit 1; }
 
 packages="$("$here/tool/regenerate.sh" --packages)"
 apt_packages=()
@@ -20,19 +23,19 @@ done
 [[ ${#apt_packages[@]} -gt 0 ]] || { echo "No packages listed" >&2; exit 1; }
 
 work="$(mktemp -d)"
-trap 'rm -rf "$work"; docker rm -f "ros2-msgs-$distro" >/dev/null 2>&1 || true' EXIT
+trap 'rm -rf "$work"; "$docker" rm -f "ros2-msgs-$distro" >/dev/null 2>&1 || true' EXIT
 
 cat > "$work/Dockerfile" <<EOF
-FROM ros:$distro-ros-base
+FROM docker.io/library/ros:$distro-ros-base
 RUN apt-get update \\
  && apt-get install -y --no-install-recommends ${apt_packages[*]} \\
  && rm -rf /var/lib/apt/lists/*
 EOF
 echo "Building ros:$distro-ros-base with ${apt_packages[*]}"
-docker build -q -t "ros2-msgs-$distro" "$work" > /dev/null
+"$docker" build -q -t "ros2-msgs-$distro" "$work" > /dev/null
 
-docker create --name "ros2-msgs-$distro" "ros2-msgs-$distro" > /dev/null
+"$docker" create --name "ros2-msgs-$distro" "ros2-msgs-$distro" > /dev/null
 mkdir -p "$work/root"
-docker cp -q "ros2-msgs-$distro:/opt/ros/$distro/share" "$work/root/"
+"$docker" cp "ros2-msgs-$distro:/opt/ros/$distro/share" "$work/root/" > /dev/null
 
 ROS_DISTRO="$distro" ROS_DISTRO_ROOT="$work/root" "$here/tool/regenerate.sh"

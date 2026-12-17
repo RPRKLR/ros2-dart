@@ -34,6 +34,13 @@ final class _FrameHistory {
   /// Set for `/tf_static`, which is latched and valid at any time.
   RosTransform? staticTransform;
 
+  /// Wall-clock time of the latest transform received for this frame,
+  /// accepted or not: what says a publisher stopped, whatever its stamps say.
+  DateTime? lastReceivedAt;
+
+  /// Transforms received for this frame, including ones the buffer refused.
+  int received = 0;
+
   bool get isStatic => staticTransform != null;
 
   /// Consecutive samples rejected for being implausibly far from the rest.
@@ -216,6 +223,9 @@ final class TfBuffer {
       history.samples.clear();
       history.staticTransform = null;
     }
+    history
+      ..lastReceivedAt = DateTime.now()
+      ..received += 1;
 
     if (isStatic) {
       history.staticTransform = stamped.transform;
@@ -296,6 +306,62 @@ final class TfBuffer {
     final lcaToSource = _composeDown(sourceChain, lcaInSource, micros);
     final lcaToTarget = _composeDown(targetChain, lcaInTarget, micros);
     return lcaToTarget.inverse.compose(lcaToSource);
+  }
+
+  /// The transform at [time] if the buffer covers it, otherwise the latest,
+  /// saying which it is; `null` only if neither resolves.
+  ///
+  /// What drawing a sensor message needs: where the sensor was when it
+  /// measured, or the newest pose when that has already left the buffer or
+  /// not yet arrived. With [time] `null` it is simply the latest.
+  TfLookup? lookupWithFallback(String targetFrame, String sourceFrame,
+      {required RosTime? time}) {
+    if (time != null) {
+      final exact = lookup(targetFrame, sourceFrame, time: time);
+      if (exact != null) {
+        return TfLookup(exact, requested: time, isLatest: false);
+      }
+    }
+    final latest = lookup(targetFrame, sourceFrame);
+    return latest == null
+        ? null
+        : TfLookup(latest, requested: time, isLatest: true);
+  }
+
+  /// What the buffer knows about [frame], or `null` if it knows nothing.
+  ///
+  /// A frame that stopped updating is the usual reason a view freezes, and
+  /// [TfFrameInfo.lastReceivedAt] shows it by the wall clock, whatever the
+  /// frame's stamps say. A root frame, known only as some frame's parent, has
+  /// no parent and no samples.
+  TfFrameInfo? frameInfo(String frame) {
+    final name = _strip(frame);
+    final history = _frames[name];
+    if (history == null) {
+      return _isKnownParent(name) ? TfFrameInfo(frame: name) : null;
+    }
+    final samples = history.samples;
+    double? rate;
+    if (samples.length >= 2) {
+      final span = samples.last.stampMicros - samples.first.stampMicros;
+      if (span > 0) {
+        rate = (samples.length - 1) * Duration.microsecondsPerSecond / span;
+      }
+    }
+    return TfFrameInfo(
+      frame: name,
+      parent: history.parent,
+      isStatic: history.isStatic,
+      lastStamp: samples.isEmpty
+          ? null
+          : RosTime.fromDateTime(DateTime.fromMicrosecondsSinceEpoch(
+              samples.last.stampMicros,
+              isUtc: true)),
+      lastReceivedAt: history.lastReceivedAt,
+      sampleCount: samples.length,
+      received: history.received,
+      rate: rate,
+    );
   }
 
   /// Whether [lookup] would succeed.
@@ -414,4 +480,66 @@ final class TfBuffer {
       frame.startsWith('/') ? frame.substring(1) : frame;
 
   static String _strip(String frame) => normaliseFrame(frame);
+}
+
+/// A transform from `TfBuffer.lookupWithFallback`, and which one it is.
+final class TfLookup {
+  const TfLookup(this.transform,
+      {required this.requested, required this.isLatest});
+
+  final RosTransform transform;
+
+  /// The stamp that was asked for, or `null` for the latest.
+  final RosTime? requested;
+
+  /// True if this is the latest transform rather than the one at
+  /// [requested]: the stamp was outside the buffer, or none was given.
+  final bool isLatest;
+
+  @override
+  String toString() =>
+      'TfLookup(${isLatest ? 'latest' : 'at $requested'}: $transform)';
+}
+
+/// What a `TfBuffer` knows about one frame; see `TfBuffer.frameInfo`.
+final class TfFrameInfo {
+  const TfFrameInfo({
+    required this.frame,
+    this.parent,
+    this.isStatic = false,
+    this.lastStamp,
+    this.lastReceivedAt,
+    this.sampleCount = 0,
+    this.received = 0,
+    this.rate,
+  });
+
+  final String frame;
+
+  /// `null` for a root frame.
+  final String? parent;
+
+  /// Published on `/tf_static`: valid at any time, never updated.
+  final bool isStatic;
+
+  /// The stamp of the newest buffered sample.
+  final RosTime? lastStamp;
+
+  /// Wall-clock arrival of the latest transform for this frame.
+  final DateTime? lastReceivedAt;
+
+  /// Samples held, within the buffer's cache time.
+  final int sampleCount;
+
+  /// Transforms received in all, including any the buffer refused.
+  final int received;
+
+  /// Updates per second, from the held samples' stamps; `null` with fewer
+  /// than two, and for a static frame.
+  final double? rate;
+
+  @override
+  String toString() => 'TfFrameInfo($frame <- ${parent ?? 'root'}'
+      '${isStatic ? ', static' : ''}'
+      '${rate == null ? '' : ', ${rate!.toStringAsFixed(1)} Hz'})';
 }

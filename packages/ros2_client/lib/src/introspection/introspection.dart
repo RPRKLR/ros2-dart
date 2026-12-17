@@ -91,7 +91,130 @@ final class BridgeInfo {
 /// at over 20 seconds on an idle graph — that is `rosapi`, not this client;
 /// the same delay appears when calling it from `ros2 service call`. The
 /// defaults here are set accordingly, and every method takes a [timeout].
+/// Why a topic is, or is not, delivering; see `diagnoseTopic`.
+enum TopicHealth {
+  /// Messages are arriving.
+  receiving,
+
+  /// Nothing in the graph publishes or subscribes to the topic.
+  noSuchTopic,
+
+  /// The topic exists, but nothing publishes it.
+  noPublisher,
+
+  /// Something publishes it, as a different type than the one subscribed.
+  typeMismatch,
+
+  /// Something publishes it, as the subscribed type, and still nothing has
+  /// arrived: most often a QoS mismatch (see `QosProfile.auto`), otherwise a
+  /// publisher that is slow or has not published yet.
+  silent,
+}
+
+/// The outcome of `diagnoseTopic`.
+@immutable
+final class TopicDiagnosis {
+  const TopicDiagnosis({
+    required this.topic,
+    required this.health,
+    this.publishers = const [],
+    this.subscribedType,
+    this.publishedType,
+  });
+
+  final String topic;
+  final TopicHealth health;
+
+  /// The nodes publishing [topic], when they were looked up.
+  final List<String> publishers;
+
+  /// The type this client subscribed with, if it named one.
+  final String? subscribedType;
+
+  /// The type the graph reports for the topic, if it has one.
+  final String? publishedType;
+
+  /// One sentence for a person, saying what is wrong and what to try.
+  String get explanation => switch (health) {
+        TopicHealth.receiving => 'Receiving.',
+        TopicHealth.noSuchTopic => 'Nothing publishes or subscribes to '
+            '$topic. Check the name and namespace.',
+        TopicHealth.noPublisher => 'Nothing publishes $topic yet.',
+        TopicHealth.typeMismatch => '$topic is published as $publishedType, '
+            'but this client subscribed to it as $subscribedType; the bridge '
+            'delivers nothing.',
+        TopicHealth.silent => '${publishers.join(', ')} '
+            '${publishers.length == 1 ? 'publishes' : 'publish'} $topic, '
+            'but nothing has arrived. Most likely the QoS does not match '
+            '(try QosProfile.auto), or the publisher has not published yet.',
+      };
+
+  @override
+  String toString() => 'TopicDiagnosis($topic: ${health.name})';
+}
+
 extension Ros2Introspection on Ros2Client {
+  /// Says why [topic] is silent, or that it is not.
+  ///
+  /// Messages within [grace] mean [TopicHealth.receiving], answered at once
+  /// from `statsFor` with no query. Otherwise it asks `rosapi` who publishes
+  /// the topic and as what type, and tells apart a missing topic, no
+  /// publisher, a type mismatch, and publishers whose messages do not arrive.
+  /// [expectedType] defaults to the type this client subscribed with.
+  ///
+  /// Opt-in and on demand, because graph queries are slow on a busy robot;
+  /// call it once a topic has been quiet for a while, not on every frame.
+  Future<TopicDiagnosis> diagnoseTopic(
+    String topic, {
+    String? expectedType,
+    Duration grace = const Duration(seconds: 3),
+    Duration timeout = const Duration(seconds: 10),
+  }) async {
+    final subscribed = expectedType ?? subscribedType(topic);
+    final last = statsFor(topic)?.lastMessageAt;
+    if (last != null && DateTime.now().difference(last) <= grace) {
+      return TopicDiagnosis(
+          topic: topic,
+          health: TopicHealth.receiving,
+          subscribedType: subscribed);
+    }
+    final results = await Future.wait([
+      callServiceJson('/rosapi/publishers', {'topic': topic}, timeout: timeout),
+      topicType(topic, timeout: timeout),
+    ]);
+    final publishers =
+        _strings((results[0] as Map<String, Object?>)['publishers']);
+    final published = results[1] as String?;
+    final TopicHealth health;
+    if (publishers.isEmpty) {
+      health =
+          published == null ? TopicHealth.noSuchTopic : TopicHealth.noPublisher;
+    } else if (subscribed != null &&
+        published != null &&
+        !_sameType(subscribed, published)) {
+      health = TopicHealth.typeMismatch;
+    } else {
+      health = TopicHealth.silent;
+    }
+    return TopicDiagnosis(
+      topic: topic,
+      health: health,
+      publishers: publishers,
+      subscribedType: subscribed,
+      publishedType: published,
+    );
+  }
+
+  /// `std_msgs/String` and `std_msgs/msg/String` name the same type.
+  static bool _sameType(String a, String b) {
+    String norm(String t) {
+      final parts = t.split('/');
+      return '${parts.first}/${parts.last}';
+    }
+
+    return norm(a) == norm(b);
+  }
+
   /// Default timeout for graph-wide queries that fan out across every node.
   static const Duration graphQueryTimeout = Duration(seconds: 45);
 

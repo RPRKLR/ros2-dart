@@ -1,4 +1,5 @@
 import 'bundled_types.dart';
+import 'cbor_safety.dart';
 import 'dart_emitter.dart';
 import 'interface_def.dart';
 
@@ -10,7 +11,13 @@ final class LibraryWriter {
     this.services = const [],
     this.actions = const [],
     this.useBundled = true,
+    this.byteTypes = const {},
   }) : _resolver = TypeResolver(package: package, useBundled: useBundled);
+
+  /// The `package/Name` of every type, in this library or another, that
+  /// holds a `byte` field; see [CborSafety.byteTypes]. Their codecs are
+  /// registered with `cborSafe: false`.
+  final Set<String> byteTypes;
 
   /// Whether to defer to the message types `ros2_client` already provides,
   /// rather than emitting a second copy of each. See [BundledTypes].
@@ -347,8 +354,12 @@ final class LibraryWriter {
         ..writeln('  MessageRegistry.register(const MessageCodec<$name>(')
         ..writeln("    rosType: '${message.package}/msg/${message.name}',")
         ..writeln('    fromJson: $name.fromJson,')
-        ..writeln('    toJson: _toJson,')
-        ..writeln('  ));');
+        ..writeln('    toJson: _toJson,');
+      if (byteTypes.contains('${message.package}/${message.name}')) {
+        // rosbridge drops it in CBOR; see MessageCodec.cborSafe.
+        out.writeln('    cborSafe: false,');
+      }
+      out.writeln('  ));');
     }
     for (final service in services) {
       final req = DartEmitter.className(service.request.name);

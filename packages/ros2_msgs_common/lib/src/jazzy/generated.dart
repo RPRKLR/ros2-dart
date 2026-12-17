@@ -6,7 +6,9 @@ import 'diagnostic_msgs.dart';
 import 'geographic_msgs.dart';
 import 'geometry_msgs.dart';
 import 'lifecycle_msgs.dart';
+import 'map_msgs.dart';
 import 'nav2_msgs.dart';
+import 'rcl_interfaces.dart';
 import 'shape_msgs.dart';
 import 'std_msgs.dart';
 import 'tf2_msgs.dart';
@@ -27,7 +29,9 @@ import 'visualization_msgs.dart';
 /// * `geographic_msgs.dart`
 /// * `geometry_msgs.dart`
 /// * `lifecycle_msgs.dart`
+/// * `map_msgs.dart`
 /// * `nav2_msgs.dart`
+/// * `rcl_interfaces.dart`
 /// * `shape_msgs.dart`
 /// * `std_msgs.dart`
 /// * `tf2_msgs.dart`
@@ -41,7 +45,9 @@ void registerGeneratedMessages() {
   registerGeographicMsgs();
   registerGeometryMsgs();
   registerLifecycleMsgs();
+  registerMapMsgs();
   registerNav2Msgs();
+  registerRclInterfaces();
   registerShapeMsgs();
   registerStdMsgs();
   registerTf2Msgs();

@@ -477,6 +477,63 @@ final class InterfaceValue implements RosMessage {
   String toString() => 'InterfaceValue(${toJson()})';
 }
 
+/// This message contains the command for a specific interface across multiple joints.
+///
+/// `control_msgs/msg/JointCommand`
+final class JointCommand implements RosMessage {
+  JointCommand({
+    ros2.Header? header,
+    this.jointNames = const [],
+    this.interfaceName = '',
+    Float64List? values,
+  })  : header = header ?? ros2.Header(),
+        values = values ?? Float64List(0);
+
+  factory JointCommand.fromJson(Map<String, Object?> json) => JointCommand(
+        header: Field.asMessage(json['header'], ros2.Header.fromJson),
+        jointNames: Field.asStringList(json['joint_names']),
+        interfaceName: Field.stringAt(json, 'interface_name'),
+        values:
+            json['values'] == null ? null : Field.asFloat64List(json['values']),
+      );
+
+  final ros2.Header header;
+  final List<String> jointNames;
+  final String interfaceName;
+  final Float64List values;
+
+  @override
+  String get rosType => 'control_msgs/msg/JointCommand';
+
+  @override
+  Map<String, Object?> toJson() => {
+        'header': header.toJson(),
+        'joint_names': jointNames,
+        'interface_name': interfaceName,
+        'values': Field.encodeNumbers(values),
+      };
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is JointCommand &&
+          other.header == header &&
+          _listEquals(other.jointNames, jointNames) &&
+          other.interfaceName == interfaceName &&
+          _listEquals(other.values, values));
+
+  @override
+  int get hashCode => Object.hashAll([
+        header,
+        ...jointNames,
+        interfaceName,
+        ...values,
+      ]);
+
+  @override
+  String toString() => 'JointCommand(${toJson()})';
+}
+
 /// Version of JointTolerance.msg with added component field for joints with multiple degrees of freedom
 /// The difference between two MultiDOFJointTrajectoryPoint cannot be represented as a single number,
 /// hence we use the component field to represent how to calculate the difference in a way that can
@@ -2027,7 +2084,9 @@ final class ExecuteMotionPrimitiveSequenceResult implements RosMessage {
 
   static const int successful = 0;
   static const int invalidGoal = -1;
+  static const int motionExecutionFailed = -2;
   static const int oldHeaderTimestamp = -3;
+  static const int abortedByDeactivation = -4;
 
   final int errorCode;
   final String errorString;
@@ -3000,6 +3059,11 @@ void registerControlMsgs() {
   MessageRegistry.register(const MessageCodec<InterfaceValue>(
     rosType: 'control_msgs/msg/InterfaceValue',
     fromJson: InterfaceValue.fromJson,
+    toJson: _toJson,
+  ));
+  MessageRegistry.register(const MessageCodec<JointCommand>(
+    rosType: 'control_msgs/msg/JointCommand',
+    fromJson: JointCommand.fromJson,
     toJson: _toJson,
   ));
   MessageRegistry.register(const MessageCodec<JointComponentTolerance>(
