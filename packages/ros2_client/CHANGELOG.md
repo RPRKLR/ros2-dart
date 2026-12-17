@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.5.0 (unreleased)
+
+Everything below was checked against real bridges, rosbridge 2.7.1 on Jazzy
+and 4.2.1 on Lyrical, with a control showing the failure each change
+prevents: `example/real_qos_auto_check.dart` and
+`example/real_v050_check.dart`, with `tool/robot_fixtures/qos_pub.py`.
+
+**New: `QosProfile.auto`.** The subscribe goes out with no `qos`, and the
+bridge matches the topic's publishers: transient-local if they all are,
+best-effort if any is. A fixed profile is a guess, and a wrong one delivers
+nothing and says nothing. `auto` is now the default for `subscribeJson`,
+which is for topics found at runtime; `subscribe` keeps its default. The
+limit, also checked: the bridge decides once and shares its subscription, so
+one made before a latched publisher existed never gives a later subscriber
+the latched message.
+
+**New: JSON for types rosbridge cannot send in CBOR.** Both bridges drop any
+message holding a `byte` field when CBOR is asked for, such as
+`DiagnosticArray`. `MessageCodec.cborSafe` says so, the generator sets it for
+every type with a `byte` anywhere inside, and such a subscription uses JSON
+unless it names a compression; naming CBOR anyway warns on `status`. Also
+found: a `byte[]` field, as in `std_msgs/ByteMultiArray`, cannot be received
+in either encoding on either bridge.
+
+**New: `statsFor(topic)` and `watchStats(topic)`.** Rate and bandwidth over
+the last five seconds, messages received, backpressure drops, decode errors
+and the throttle, for every subscribed topic.
+
+**New: `diagnoseTopic(topic)`.** Why a topic is silent: no such topic, no
+publisher, published as another type, or publishers whose messages do not
+arrive, which is most often QoS. On demand, since graph queries are slow.
+
+**New: `Ros2Client(readOnly: true)`.** Advertising, publishing, goals and
+service calls other than `rosapi`'s queries throw `ReadOnlyClientError`, and
+`setParam` with them. The browser idle probe, which publishes, probes with
+`/rosapi/get_time` instead, so it also works behind a bridge that refuses
+publishes.
+
+* `subscribedType(topic)` says what type a subscription asked for.
+
 ## 0.4.0
 
 **Verified against rosbridge 4.2.1 on ROS 2 Lyrical**, a major version past

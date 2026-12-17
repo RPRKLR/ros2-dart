@@ -12,6 +12,7 @@ import 'messages/service.dart';
 import 'protocol/backpressure.dart';
 import 'protocol/opcodes.dart';
 import 'protocol/qos.dart';
+import 'topic_stats.dart';
 import 'transport/connect_channel.dart'
     if (dart.library.io) 'transport/connect_channel_io.dart'
     show defaultIdleProbeInterval;
@@ -137,6 +138,7 @@ final class Ros2Client {
     this.sendSetLevel = false,
     this.protocols,
     this.idleProbeInterval = defaultIdleProbeInterval,
+    this.readOnly = false,
     RosTransport Function(Uri uri)? transportFactory,
   }) : _transportFactory = transportFactory ??
             ((uri) => WebSocketTransport(uri, protocols: protocols));
@@ -214,10 +216,32 @@ final class Ros2Client {
   /// would look like a dead one.
   final Duration? idleProbeInterval;
 
+  /// Refuse everything that could act on the robot.
+  ///
+  /// For a monitoring or debugging app that must never command anything:
+  /// [advertise], [publishOnce], [sendGoal], and service calls other than
+  /// `rosapi`'s read-only queries throw [ReadOnlyClientError] instead of
+  /// reaching the bridge. That includes `setParam`, which goes through
+  /// `/rosapi/set_param`. Subscriptions and introspection work as usual.
+  ///
+  /// The idle probe ([idleProbeInterval]) normally publishes on a hidden
+  /// topic of its own; a read-only client probes with `/rosapi/get_time`
+  /// instead, which also works behind a bridge that refuses publishes.
+  ///
+  /// It is a guard against mistakes in this app, not a security boundary:
+  /// anything else on the network can still reach the bridge.
+  final bool readOnly;
+
   final RosTransport Function(Uri uri) _transportFactory;
 
   Timer? _probeTimer;
   DateTime _lastFrameAt = DateTime.now();
+
+  /// Size of the frame being dispatched, for [statsFor].
+  int _frameBytes = 0;
+
+  /// One per topic with a bridge subscription, for [statsFor].
+  final Map<String, TopicCounter> _topicCounters = {};
   int _probesUnanswered = 0;
   RosPublisher<JsonMessage>? _probe;
 
@@ -516,6 +540,38 @@ final class Ros2Client {
 
   // ------------------------------------------------------------------- topics
 
+  /// How [topic] is doing: its rate, bandwidth, drops and decode errors, or
+  /// `null` while this client has no subscription to it.
+  ///
+  /// A debugger's most wanted number is usually the bandwidth: a point cloud
+  /// of a few hundred kilobytes at 15 Hz is tens of megabits a second, which
+  /// is what throttling and backpressure are for.
+  TopicStats? statsFor(String topic) {
+    final counter = _topicCounters[topic];
+    if (counter == null) return null;
+    var drops = 0;
+    for (final listener in _listeners[topic] ?? const <_Listener<Object?>>[]) {
+      drops += listener.droppedCount;
+    }
+    return counter.snapshot(drops);
+  }
+
+  /// The ROS type this client asked the bridge for on [topic], or `null` if
+  /// it is not subscribed or subscribed without naming one.
+  String? subscribedType(String topic) =>
+      _bridgeSubscriptions[topic]?['type'] as String?;
+
+  /// [statsFor] every [interval], for as long as the stream is listened to.
+  /// Nothing is emitted while the topic is not subscribed.
+  Stream<TopicStats> watchStats(String topic,
+      {Duration interval = const Duration(seconds: 1)}) async* {
+    while (_state != RosConnectionState.closed) {
+      await Future<void>.delayed(interval);
+      final stats = statsFor(topic);
+      if (stats != null) yield stats;
+    }
+  }
+
   /// Subscribes to [topic], decoding each message as [T].
   ///
   /// [T] must have a registered [MessageCodec]; generated message packages
@@ -540,6 +596,7 @@ final class Ros2Client {
       topic,
       rosType: resolved.rosType,
       decode: resolved.fromJson,
+      cborSafe: resolved.cborSafe,
       qos: qos,
       compression: compression,
       throttleRate: throttleRate,
@@ -553,10 +610,14 @@ final class Ros2Client {
   ///
   /// Useful for topics discovered at runtime, or message types you have not
   /// generated bindings for.
+  ///
+  /// [qos] defaults to [QosProfile.auto], since a topic found at runtime has
+  /// a publisher profile nobody chose for it: the bridge matches whatever is
+  /// publishing. Pass a profile to fix one instead.
   Stream<JsonMessage> subscribeJson(
     String topic, {
     String? type,
-    QosProfile qos = QosProfile.default_,
+    QosProfile qos = QosProfile.auto,
     Compression? compression,
     int? throttleRate,
     int? queueLength,
@@ -567,6 +628,9 @@ final class Ros2Client {
       topic,
       rosType: type,
       decode: (json) => JsonMessage(type ?? '', json),
+      // Known only if the type has a registered codec.
+      cborSafe:
+          type == null || (MessageRegistry.byRosType(type)?.cborSafe ?? true),
       qos: qos,
       compression: compression,
       throttleRate: throttleRate,
@@ -581,13 +645,31 @@ final class Ros2Client {
     required String? rosType,
     required T Function(Map<String, Object?>) decode,
     required QosProfile qos,
+    bool cborSafe = true,
     Compression? compression,
     int? throttleRate,
     int? queueLength,
     int? fragmentSize,
     Backpressure backpressure = Backpressure.buffer,
   }) {
-    final effectiveCompression = compression ?? defaultCompression;
+    // rosbridge drops a type holding a `byte` field when asked for CBOR, and
+    // reports it only on the robot (MessageCodec.cborSafe). Unless the caller
+    // chose, such a type comes as JSON; if they chose CBOR, say why it fails.
+    final Compression effectiveCompression;
+    if (compression == null &&
+        defaultCompression == Compression.cbor &&
+        !cborSafe) {
+      effectiveCompression = Compression.none;
+    } else {
+      effectiveCompression = compression ?? defaultCompression;
+      if (effectiveCompression == Compression.cbor && !cborSafe) {
+        _emitStatus(RosStatus(
+            StatusLevel.warning,
+            '"$topic" holds a `byte` field, which rosbridge (2.7.1 and 4.2.1 '
+            'at least) cannot send in CBOR: it will deliver nothing. Leave '
+            'compression unset to get JSON.'));
+      }
+    }
     _rejectFragmentedBinary(topic, effectiveCompression, fragmentSize);
     _rejectUndecodableRaw<T>(topic, effectiveCompression);
     _warnAboutSharedTopicSettings(
@@ -604,6 +686,7 @@ final class Ros2Client {
             .add(listener as _Listener<Object?>);
         if (_bridgeSubscriptions.containsKey(topic)) return;
         _bridgeSubscriptions[topic] = listener.subscribeCommand;
+        _topicCounters[topic] = TopicCounter(topic, throttleRate: throttleRate);
         if (fragmentSize != null) _fragmenting = true;
         _send(listener.subscribeCommand);
       },
@@ -614,8 +697,10 @@ final class Ros2Client {
       onResume: () => listener.flushBacklog(_emitStatus),
       onCancel: () {
         final remaining = _listeners[topic]?..remove(listener);
+        _topicCounters[topic]?.retiredDrops += listener.droppedCount;
         if (remaining != null && remaining.isNotEmpty) return;
         _listeners.remove(topic);
+        _topicCounters.remove(topic);
         // The bridge knows the topic by the id of whichever listener came
         // first, which need not be this one.
         final bridgeSub = _bridgeSubscriptions.remove(topic);
@@ -633,6 +718,7 @@ final class Ros2Client {
       controller: controller,
       decode: decode,
       backpressure: backpressure,
+      onDecodeError: () => _topicCounters[topic]?.decodeErrors++,
       subscribeCommand: {
         'op': Op.subscribe,
         'id': id,
@@ -642,7 +728,9 @@ final class Ros2Client {
         if (throttleRate != null) 'throttle_rate': throttleRate,
         if (queueLength != null) 'queue_length': queueLength,
         if (fragmentSize != null) 'fragment_size': fragmentSize,
-        'qos': qos.toWire(),
+        // No qos at all for QosProfile.auto: the bridge then infers one from
+        // the topic's publishers, which it does only when the key is absent.
+        if (!qos.isAuto) 'qos': qos.toWire(),
       },
     );
 
@@ -668,6 +756,11 @@ final class Ros2Client {
     bool perishable = false,
     MessageCodec<T>? codec,
   }) {
+    _assertWritable('advertise "$topic"');
+    if (qos.isAuto) {
+      throw ArgumentError.value(qos, 'qos',
+          'QosProfile.auto is for subscriptions; an advertise needs a profile');
+    }
     final resolved = codec ?? MessageRegistry.of<T>();
     // rosbridge's `latch` flag is documented as "ignored if qos is provided",
     // and this client always provides qos -- so the flag alone has never done
@@ -712,6 +805,7 @@ final class Ros2Client {
   /// prefer [advertise] for anything periodic.
   void publishOnce<T>(String topic, T message,
       {QosProfile qos = QosProfile.default_, MessageCodec<T>? codec}) {
+    _assertWritable('publish to "$topic"');
     // Offline, advertise and unadvertise are dropped by the outbox -- they are
     // rebuilt from live state on reconnect instead -- while the publish is
     // queued. The replay would then be a publish to a topic this client never
@@ -765,6 +859,9 @@ final class Ros2Client {
     String? type,
     Duration timeout = const Duration(seconds: 10),
   }) {
+    if (readOnly && !_isReadOnlyQuery(service)) {
+      return Future.error(ReadOnlyClientError('call the service "$service"'));
+    }
     if (_state == RosConnectionState.closed) {
       return Future.error(ServiceCallException(service, 'Client closed'));
     }
@@ -812,6 +909,7 @@ final class Ros2Client {
     Duration? timeout,
     ActionCodec<Goal, Feedback, Result>? codec,
   }) {
+    _assertWritable('send a goal to "$actionName"');
     final resolved = codec ?? ActionRegistry.of<Goal, Feedback, Result>();
     final id = _nextId('goal');
 
@@ -1020,13 +1118,24 @@ final class Ros2Client {
     }
   }
 
+  void _assertWritable(String what) {
+    if (readOnly) throw ReadOnlyClientError(what);
+  }
+
+  /// `rosapi`'s queries, which a read-only client may still make. Everything
+  /// under `/rosapi/` reads the graph except these two.
+  static bool _isReadOnlyQuery(String service) =>
+      service.startsWith('/rosapi/') &&
+      service != '/rosapi/set_param' &&
+      service != '/rosapi/delete_param';
+
   /// Starts checking an idle link; see [idleProbeInterval].
   void _startProbing() {
     final interval = idleProbeInterval;
     if (interval == null) return;
     _lastFrameAt = DateTime.now();
     _probesUnanswered = 0;
-    if (_probe == null) {
+    if (_probe == null && !readOnly) {
       // Once per client: both are replayed on every reconnect after this.
       final topic = '/_ros2_client/probe_'
           '${math.Random().nextInt(0x7fffffff).toRadixString(16)}';
@@ -1054,7 +1163,20 @@ final class Ros2Client {
       return;
     }
     _probesUnanswered++;
-    _probe?.publish(const JsonMessage('std_msgs/msg/String', {'data': ''}));
+    if (readOnly) {
+      // Not tracked as a pending call: an unanswered probe must not count as
+      // outstanding work, or the check above would wait for it forever. Any
+      // reply is a frame, and any frame proves the link.
+      _send({
+        'op': Op.callService,
+        'id': _nextId('probe'),
+        'service': '/rosapi/get_time',
+        'args': const <String, Object?>{},
+        'timeout': interval.inMicroseconds / Duration.microsecondsPerSecond,
+      });
+    } else {
+      _probe?.publish(const JsonMessage('std_msgs/msg/String', {'data': ''}));
+    }
   }
 
   void _onTransportError(Object error, StackTrace stack) {
@@ -1111,6 +1233,11 @@ final class Ros2Client {
   void _onFrame(Object frame) {
     _lastFrameAt = DateTime.now();
     _probesUnanswered = 0;
+    _frameBytes = switch (frame) {
+      final String text => text.length,
+      final List<int> bytes => bytes.length,
+      _ => 0,
+    };
     final Map<String, Object?> message;
     try {
       message = WireCodec.decode(frame);
@@ -1162,6 +1289,7 @@ final class Ros2Client {
 
     final body = message['msg'];
     if (body is! Map<String, Object?>) return;
+    _topicCounters[topic]?.record(_frameBytes);
 
     // Copy: a listener cancelling mid-dispatch must not mutate the iteration.
     for (final listener in List<_Listener<Object?>>.from(listeners)) {
@@ -1314,8 +1442,10 @@ final class Ros2Client {
       if (existing['queue_length'] != queueLength)
         'queue_length ${existing['queue_length'] ?? 'default'} rather than '
             '${queueLength ?? 'default'}',
-      if (!const DeepCollectionEquality().equals(existing['qos'], qos.toWire()))
-        'QoS ${existing['qos']} rather than ${qos.toWire()}',
+      if (!const DeepCollectionEquality()
+          .equals(existing['qos'], qos.isAuto ? null : qos.toWire()))
+        'QoS ${existing['qos'] ?? 'auto'} rather than '
+            '${qos.isAuto ? 'auto' : qos.toWire()}',
     ];
     if (differences.isEmpty) return;
     _emitStatus(RosStatus(
@@ -1369,7 +1499,9 @@ final class Ros2Client {
 
     _fragments.remove(id);
     try {
-      _dispatch(WireCodec.decode(buffer.join()));
+      final whole = buffer.join();
+      _frameBytes = whole.length;
+      _dispatch(WireCodec.decode(whole));
     } catch (e) {
       _emitStatus(RosStatus(
           StatusLevel.error, 'Failed to reassemble fragment $id: $e'));
@@ -1398,7 +1530,10 @@ final class _Listener<T> {
     required this.decode,
     required this.subscribeCommand,
     this.backpressure = Backpressure.buffer,
+    this.onDecodeError,
   });
+
+  final void Function()? onDecodeError;
 
   final String id;
   final String topic;
@@ -1455,6 +1590,7 @@ final class _Listener<T> {
       // A single malformed message must not tear down the subscription: robots
       // publish surprising things, and a dead stream is worse than a dropped
       // frame.
+      onDecodeError?.call();
       onError(RosStatus(
           StatusLevel.error, 'Failed to decode a message on $topic: $e'));
     }
@@ -1519,3 +1655,11 @@ final class _FragmentBuffer {
 
 /// Keeps [jsonEncode] reachable for consumers building raw commands.
 const JsonCodec rosJson = json;
+
+/// Thrown when a client created with `readOnly: true` is asked to do
+/// something that could act on the robot.
+final class ReadOnlyClientError extends StateError {
+  ReadOnlyClientError(String action)
+      : super('This client is read-only (readOnly: true), so it will not '
+            '$action.');
+}

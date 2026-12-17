@@ -11,6 +11,7 @@ import 'dart:io';
 
 import 'package:ros2_client/ros2_client.dart';
 import 'package:ros2_client/src/codegen/bundled_types.dart';
+import 'package:ros2_client/src/codegen/cbor_safety.dart';
 import 'package:ros2_client/src/codegen/interface_def.dart';
 import 'package:ros2_client/src/codegen/interface_parser.dart';
 import 'package:ros2_client/src/codegen/library_writer.dart';
@@ -82,6 +83,15 @@ Future<void> main(List<String> args) async {
   // than generated, so referencing one is not a missing definition.
   final allTypes = <String>{if (useBundled) ...BundledTypes.dartNames.keys};
   final emitted = <String, Set<String>>{};
+
+  // Written only once every package is parsed: whether a codec is CBOR-safe
+  // depends on types nested from other packages (see CborSafety).
+  final pending = <({
+    String package,
+    List<MessageDef> messages,
+    List<ServiceDef> services,
+    List<ActionDef> actions,
+  })>[];
 
   while (queue.isNotEmpty) {
     final package = queue.removeAt(0);
@@ -160,8 +170,13 @@ Future<void> main(List<String> args) async {
       stdout.writeln('   $package: entirely provided by ros2_client, skipped');
       continue;
     }
-    final target = File('$outDir/$package.dart')
-      ..writeAsStringSync(writer.write());
+    final target = File('$outDir/$package.dart');
+    pending.add((
+      package: package,
+      messages: messages,
+      services: services,
+      actions: actions,
+    ));
     totalMessages += writer.emittedMessageCount;
     generated.add(package);
 
@@ -193,6 +208,24 @@ Future<void> main(List<String> args) async {
     } else {
       stdout.writeln('   ${target.path}  ($summary)');
     }
+  }
+
+  final byteTypes = CborSafety.byteTypes([
+    for (final p in pending) ...[
+      ...p.messages,
+      for (final s in p.services) ...[s.request, s.response],
+      for (final a in p.actions) ...[a.goal, a.result, a.feedback],
+    ],
+  ]);
+  for (final p in pending) {
+    File('$outDir/${p.package}.dart').writeAsStringSync(LibraryWriter(
+      package: p.package,
+      messages: p.messages,
+      services: p.services,
+      actions: p.actions,
+      useBundled: useBundled,
+      byteTypes: byteTypes,
+    ).write());
   }
 
   generated.sort();
@@ -299,6 +332,18 @@ Future<int> _generateFromRobot(
   final referenced = <String, Set<String>>{};
   var emitted = 0;
 
+  final byteTypes = CborSafety.byteTypes([
+    for (final package in harvest.packages) ...[
+      ...harvest.messagesFor(package),
+      for (final s in harvest.servicesFor(package)) ...[s.request, s.response],
+      for (final a in harvest.actionsFor(package)) ...[
+        a.goal,
+        a.result,
+        a.feedback
+      ],
+    ],
+  ]);
+
   for (final package in harvest.packages) {
     final messages = harvest.messagesFor(package);
     final services = harvest.servicesFor(package);
@@ -309,6 +354,7 @@ Future<int> _generateFromRobot(
       services: services,
       actions: actions,
       useBundled: useBundled,
+      byteTypes: byteTypes,
     );
     // Everything this package contributed is already in the client.
     if (writer.isEmpty) continue;

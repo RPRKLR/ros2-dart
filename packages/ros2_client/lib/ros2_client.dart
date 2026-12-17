@@ -16,10 +16,17 @@
 /// ```
 library;
 
-export 'src/client.dart' show GoalHandle, Ros2Client, RosPublisher, RosStatus;
+export 'src/client.dart'
+    show GoalHandle, ReadOnlyClientError, Ros2Client, RosPublisher, RosStatus;
 export 'src/encoding/wire_codec.dart' show WireCodec;
 export 'src/introspection/introspection.dart'
-    show BridgeInfo, NodeInfo, Ros2Introspection, TopicInfo;
+    show
+        BridgeInfo,
+        NodeInfo,
+        Ros2Introspection,
+        TopicDiagnosis,
+        TopicHealth,
+        TopicInfo;
 export 'src/messages/action.dart'
     show ActionCodec, ActionFailedException, ActionRegistry, GoalStatus;
 export 'src/messages/conversions.dart' show Field;
@@ -41,6 +48,7 @@ export 'src/messages/service.dart'
 export 'src/messages/std_msgs.dart';
 export 'src/protocol/opcodes.dart' show Compression, StatusLevel;
 export 'src/protocol/backpressure.dart' show Backpressure;
+export 'src/topic_stats.dart' show TopicStats;
 export 'src/protocol/qos.dart'
     show Durability, History, Liveliness, QosProfile, Reliability;
 export 'src/tf/tf_buffer.dart' show TfBuffer, TfException;

@@ -23,10 +23,20 @@ final class MessageCodec<T> {
     required this.rosType,
     required this.fromJson,
     required this.toJson,
+    this.cborSafe = true,
   });
 
   /// Fully qualified ROS type name, e.g. `sensor_msgs/msg/Image`.
   final String rosType;
+
+  /// Whether rosbridge can send this type in CBOR.
+  ///
+  /// False for a type holding a `byte` field anywhere, nested messages
+  /// included: rosbridge 2.7.1 and 4.2.1 drop every such message when CBOR
+  /// is asked for, and say so only on the robot's console. A subscription to
+  /// one uses JSON instead, unless it names a compression itself. The code
+  /// generator works this out; set it by hand for a hand-written codec.
+  final bool cborSafe;
 
   final T Function(Map<String, Object?> json) fromJson;
   final Map<String, Object?> Function(T value) toJson;
@@ -66,6 +76,7 @@ abstract final class MessageRegistry {
       rosType: codec.rosType,
       fromJson: codec.fromJson,
       toJson: (value) => codec.toJson(value as T),
+      cborSafe: codec.cborSafe,
     );
     _byRosType[codec.rosType] = untyped;
     // ROS 1-style names (`std_msgs/String`) still appear in the wild and in

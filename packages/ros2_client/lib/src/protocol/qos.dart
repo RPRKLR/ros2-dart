@@ -71,7 +71,40 @@ final class QosProfile {
     this.lifespan = Duration.zero,
     this.liveliness = Liveliness.systemDefault,
     this.livelinessLeaseDuration = Duration.zero,
-  });
+  }) : isAuto = false;
+
+  const QosProfile._auto()
+      : history = History.keepLast,
+        depth = 10,
+        reliability = Reliability.bestEffort,
+        durability = Durability.volatile,
+        deadline = Duration.zero,
+        lifespan = Duration.zero,
+        liveliness = Liveliness.systemDefault,
+        livelinessLeaseDuration = Duration.zero,
+        isAuto = true;
+
+  /// Let the bridge pick a profile matching the topic's publishers.
+  ///
+  /// The subscribe is sent with no `qos` at all, and rosbridge then looks at
+  /// the publishers it can see: transient-local and reliable if they all are,
+  /// best-effort if any is, otherwise best-effort and volatile, which matches
+  /// any volatile publisher. That removes the guess a fixed profile makes,
+  /// where a wrong one delivers nothing and reports nothing.
+  ///
+  /// **The limit:** the bridge decides once, when its subscription for the
+  /// topic is made, and shares that subscription with every later subscriber
+  /// on any client. Made before any publisher exists, it is best-effort and
+  /// volatile: messages published from then on still arrive, but a
+  /// subscriber joining later never gets a latched message published
+  /// earlier, where a transient-local subscription would. For `/map` and the
+  /// like, subscribe after the publisher is up, or use [transientLocal].
+  ///
+  /// Verified against rosbridge 2.7.1 (Jazzy) and 4.2.1 (Lyrical) with
+  /// `example/real_qos_auto_check.dart`.
+  ///
+  /// Subscriptions only: an advertise needs a profile of its own.
+  static const QosProfile auto = QosProfile._auto();
 
   /// The rmw default: reliable, volatile, keep-last-10.
   static const QosProfile default_ = QosProfile();
@@ -109,6 +142,9 @@ final class QosProfile {
   final Duration lifespan;
   final Liveliness liveliness;
   final Duration livelinessLeaseDuration;
+
+  /// Whether this is [auto]: no profile is sent, and the bridge chooses.
+  final bool isAuto;
 
   QosProfile copyWith({
     History? history,
@@ -174,6 +210,8 @@ final class QosProfile {
       };
 
   @override
-  String toString() => 'QosProfile(${reliability.name}, ${durability.name}, '
-      '${history.name}/$depth)';
+  String toString() => isAuto
+      ? 'QosProfile.auto'
+      : 'QosProfile(${reliability.name}, ${durability.name}, '
+          '${history.name}/$depth)';
 }
