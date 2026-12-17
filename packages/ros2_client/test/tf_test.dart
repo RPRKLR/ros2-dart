@@ -651,4 +651,56 @@ void main() {
       expect(((out['twist']! as Map)['covariance']! as List).length, 36);
     });
   });
+
+  group('0.5.0: fallback lookup and frame info', () {
+    TfBuffer filled() {
+      final buffer = TfBuffer();
+      for (var i = 0; i <= 10; i++) {
+        // 20 Hz, x = seconds since start.
+        buffer.setTransform(tf('odom', 'base_link',
+            x: i * 0.05, sec: 100, nanosec: i * 50000000));
+      }
+      buffer.setTransform(tf('base_link', 'laser', x: 0.2), isStatic: true);
+      return buffer;
+    }
+
+    test('uses the stamp when the buffer covers it', () {
+      final r = filled().lookupWithFallback('odom', 'base_link',
+          time: const RosTime(sec: 100, nanosec: 250000000))!;
+      expect(r.isLatest, isFalse);
+      expectVector(r.transform.translation, 0.25, 0, 0);
+    });
+
+    test('falls back to the latest, and says so', () {
+      final buffer = filled();
+      // A minute after the newest sample: outside the buffer.
+      final r = buffer.lookupWithFallback('odom', 'laser',
+          time: const RosTime(sec: 160))!;
+      expect(r.isLatest, isTrue);
+      expectVector(r.transform.translation, 0.7, 0, 0);
+      expect(buffer.lookup('odom', 'laser', time: const RosTime(sec: 160)),
+          isNull);
+      expect(buffer.lookupWithFallback('odom', 'nowhere', time: null), isNull);
+    });
+
+    test('describes a frame', () {
+      final buffer = filled();
+      final base = buffer.frameInfo('base_link')!;
+      expect(base.parent, 'odom');
+      expect(base.isStatic, isFalse);
+      expect(base.sampleCount, 11);
+      expect(base.received, 11);
+      expect(base.rate, closeTo(20, 1e-6));
+      expect(base.lastStamp, const RosTime(sec: 100, nanosec: 500000000));
+      expect(base.lastReceivedAt, isNotNull);
+
+      final laser = buffer.frameInfo('/laser')!;
+      expect(laser.isStatic, isTrue);
+      expect(laser.rate, isNull);
+
+      final root = buffer.frameInfo('odom')!;
+      expect(root.parent, isNull);
+      expect(buffer.frameInfo('nowhere'), isNull);
+    });
+  });
 }

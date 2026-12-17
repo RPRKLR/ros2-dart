@@ -38,6 +38,15 @@ service calls other than `rosapi`'s queries throw `ReadOnlyClientError`, and
 `/rosapi/get_time` instead, so it also works behind a bridge that refuses
 publishes.
 
+**TF:**
+* `TfBuffer.lookupWithFallback(target, source, time: stamp)` returns the
+  transform at the stamp if the buffer covers it and the latest otherwise,
+  and says which: what drawing a sensor message needs, in one call.
+* `TfBuffer.frameInfo(frame)`: parent, static or not, last stamp, wall-clock
+  arrival, samples held and update rate. A frame whose publisher stopped,
+  the usual reason a view freezes, shows by its arrival time whatever its
+  stamps say.
+
 * `subscribedType(topic)` says what type a subscription asked for.
 
 ## 0.4.0

@@ -51,7 +51,8 @@ export 'src/protocol/backpressure.dart' show Backpressure;
 export 'src/topic_stats.dart' show TopicStats;
 export 'src/protocol/qos.dart'
     show Durability, History, Liveliness, QosProfile, Reliability;
-export 'src/tf/tf_buffer.dart' show TfBuffer, TfException;
+export 'src/tf/tf_buffer.dart'
+    show TfBuffer, TfException, TfFrameInfo, TfLookup;
 export 'src/tf/tf_listener.dart' show TfListener;
 export 'src/tf/transform_math.dart'
     show PointMath, QuaternionMath, TransformMath, Vector3Math;
