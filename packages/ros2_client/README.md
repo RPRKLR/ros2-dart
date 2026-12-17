@@ -58,15 +58,21 @@ void main() {
 ## The two things that trip everyone up
 
 **1. QoS mismatch.** A reliable subscriber never matches a best-effort
-publisher, and you receive *nothing* — no error, no warning. Sensor topics
-(camera, lidar, IMU) are almost always best-effort:
+publisher, and you receive *nothing* — no error, no warning. The simplest
+answer is not to guess: `QosProfile.auto` sends no profile, and the bridge
+matches the publishers it sees, latched ones included.
 
 ```dart
-ros.subscribe<LaserScan>('/scan', qos: QosProfile.sensorData);
+ros.subscribe<LaserScan>('/scan', qos: QosProfile.auto);
 ```
 
-Latched topics like `/map` and `/robot_description` need
-`QosProfile.transientLocal`.
+`auto` is the default for `subscribeJson`. Its one limit: the bridge decides
+when it first subscribes to the topic and shares that subscription, so if
+that happens before a latched publisher exists, a later subscriber never gets
+the latched message. For `/map`, subscribe once the publisher is up, or ask
+for `QosProfile.transientLocal`. Sensor topics with a fixed profile take
+`QosProfile.sensorData`. When a topic stays silent anyway, `diagnoseTopic`
+says why (see below).
 
 **2. JSON silently destroys `inf` and `nan`.** rosbridge serialises every
 non-finite float as `null`, so over JSON an out-of-range lidar beam and an
@@ -78,15 +84,14 @@ invalid one become indistinguishable. Measured on the same publisher:
 | `cbor` | **16** | 10 | 289 |
 
 JSON also base64-encodes `uint8[]`, costing 26% more bytes on the wire
-(measured). So for sensor data, ask for CBOR — it is a correctness choice, not
-just a performance one:
+(measured). So CBOR is the default, as a correctness choice, not just a
+performance one, and typed arrays decode straight into `Uint8List` /
+`Float32List`.
 
-```dart
-ros.subscribe<LaserScan>('/scan',
-    qos: QosProfile.sensorData, compression: Compression.cbor);
-```
-
-Typed arrays then decode straight into `Uint8List` / `Float32List`.
+One exception, measured on rosbridge 2.7.1 and 4.2.1: a message holding a
+`byte` field, such as `diagnostic_msgs/DiagnosticArray`, is dropped when sent
+as CBOR. Generated codecs know which types those are (`MessageCodec.cborSafe`),
+and the client subscribes to them in JSON unless you name a compression.
 
 ### Point clouds
 
@@ -205,6 +210,36 @@ pub.close();
 
 ros.publishOnce<StringMsg>('/chatter', const StringMsg('hi'));
 ```
+
+### Topic statistics and why a topic is silent
+
+```dart
+final stats = ros.statsFor('/points');   // or watchStats, every second
+print(stats); // TopicStats(/points: 15.0 Hz, 5214.3 KiB/s, 312 received, ...)
+
+final why = await ros.diagnoseTopic('/local_plan');
+print(why.explanation);
+// "/controller_server publishes /local_plan, but nothing has arrived. Most
+//  likely the QoS does not match (try QosProfile.auto) ..."
+```
+
+`statsFor` covers every subscribed topic: rate and bandwidth over the last
+five seconds, as the frames arrived, plus messages dropped by backpressure,
+decode errors and the throttle. `diagnoseTopic` asks `rosapi` and tells apart
+no such topic, no publisher, a different type, and publishers whose messages
+do not arrive. It is on demand, since graph queries are slow on a busy robot.
+
+### A read-only client
+
+```dart
+final ros = Ros2Client(uri, readOnly: true);
+```
+
+For a monitor or debugger that must never act on the robot: `advertise`,
+`publishOnce`, `sendGoal`, `setParam` and service calls other than `rosapi`'s
+queries throw `ReadOnlyClientError`. The browser idle probe then uses
+`/rosapi/get_time` instead of publishing. It guards against mistakes in your
+own app, not against anything else on the network.
 
 ### Services
 
@@ -505,6 +540,19 @@ print('${pose.translation.x}, ${pose.translation.y}, yaw ${pose.rotation.yaw}');
 final inMap = tf.buffer.transformPoint(hit, 'map', 'laser');
 ```
 
+A sensor message is best drawn where the sensor was when it measured, and the
+newest pose is the fallback when that has left the buffer:
+
+```dart
+final at = tf.buffer.lookupWithFallback('map', scan.header.frameId,
+    time: scan.header.stamp);
+if (at != null && at.isLatest) print('stamp outside the buffer');
+
+print(tf.buffer.frameInfo('base_link'));
+// TfFrameInfo(base_link <- odom, 50.0 Hz); lastReceivedAt shows a frame
+// whose publisher stopped, whatever its stamps say.
+```
+
 `/tf_static` is latched, so `TfListener` subscribes to it with
 `transientLocal` durability — with the default profile a late-joining app
 receives no static transforms at all and every fixed frame appears missing.
@@ -683,8 +731,9 @@ Jazzy alike, and current rosbridge lists every parameter without it.
 ## Verified against a real robot
 
 `example/real_*_check.dart` run against a real `rosbridge_suite`, with the
-fixtures in `tool/robot_fixtures/`. Most recently against **rosbridge 4.2.1 on
-ROS 2 Lyrical**: the bridge check 18/18 (introspection, typed and custom
+fixtures in `tool/robot_fixtures/`. 0.5.0's features
+(`real_qos_auto_check.dart`, `real_v050_check.dart`) pass against both
+**rosbridge 2.7.1 on Jazzy and 4.2.1 on Lyrical**. Most recently against 4.2.1: the bridge check 18/18 (introspection, typed and custom
 messages, publishing, services, actions with feedback, parameters, QoS and
 throttling), connection 6/6, a link under stress 7/7, tf, a latched map, sim
 time jumping back, and service calls and action goals from a browser under
@@ -695,19 +744,23 @@ dart2js and dart2wasm. Earlier releases were checked the same way against
 dart run example/real_bridge_check.dart
 ```
 
-### Known rosbridge 4.2.1 problems
+### Known rosbridge problems
 
-Found on the way, all on the bridge's side and all silent there, with the
-error only on the robot's console:
+Found on the way, all silent, with the error only on the robot's console.
+Measured on 2.7.1 (Jazzy) and 4.2.1 (Lyrical):
 
-- **CBOR drops any message with a `byte` field.** `DiagnosticStatus.level` is
-  one, so `/diagnostics` in CBOR, the client's default, delivers nothing. Ask
-  for `Compression.none` on such topics.
+- **CBOR drops any message with a `byte` field.** The client handles it:
+  such types are subscribed in JSON (see above).
+- **A `byte[]` field, as in `std_msgs/ByteMultiArray`, cannot be received in
+  either encoding.**
 - **A bounded string (`string<=N`) or a `wstring` cannot pass through the
-  bridge** in either direction or encoding.
-- **640x480 images arrive seconds late or not at all**, while a 320 KB point
-  cloud streams at 10 Hz and plain ROS receives the same images at 10 Hz.
-  Still being investigated; camera views on 4.2.1 are unverified.
+  bridge** in either direction or encoding (4.2.1).
+
+Not the bridge, but it looked like it: on Fast DDS, the default RMW, a
+best-effort subscription through the bridge to a large message, such as a
+640x480 image, gets almost nothing, while a reliable one gets every message.
+Cyclone DDS has no such problem. Set `FASTDDS_BUILTIN_TRANSPORTS=LARGE_DATA`
+in the robot's environment; see the installation guide.
 
 ## Status
 

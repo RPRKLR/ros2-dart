@@ -9,7 +9,7 @@ Lyrical.
 | Package | What it is |
 |---|---|
 | [`packages/ros2_client`](packages/ros2_client) | Pure-Dart client: topics, services, actions, parameters, introspection |
-| [`packages/ros2_flutter`](packages/ros2_flutter) | Flutter widgets: connection lifecycle, camera, lidar, map with a goal picker, diagnostics, teleop, tf |
+| [`packages/ros2_flutter`](packages/ros2_flutter) | Flutter widgets: an RViz-like 3D view, map with a goal picker, camera, lidar, diagnostics, teleop, topic echo, tf tree, logs |
 | [`packages/ros2_msgs_common`](packages/ros2_msgs_common) | Pre-generated classes for nav2, control, tf2, markers and friends, per distro |
 
 <p align="center">
@@ -42,8 +42,8 @@ dart pub get
 dart run example/ros2_client_example.dart ws://<robot-ip>:9090
 ```
 
-Flutter control panel, with Drive, Navigate (Nav2 goals on the map) and Health
-tabs:
+Flutter control panel, with Drive, Navigate (Nav2 goals on the map), Health,
+3D and Inspect tabs:
 
 ```bash
 cd packages/ros2_flutter/example
@@ -53,10 +53,10 @@ flutter run
 ## Tests
 
 ```bash
-cd packages/ros2_client           && dart test     # 334 tests, incl. 8 end-to-end
-cd packages/ros2_flutter          && flutter test  # 75 widget tests
+cd packages/ros2_client           && dart test     # 352 tests, incl. 8 end-to-end
+cd packages/ros2_flutter          && flutter test  # 96 widget tests
 cd packages/ros2_flutter/example  && flutter test  # 9 tests of the example app
-cd packages/ros2_msgs_common      && dart test     # 26 registration and distro tests
+cd packages/ros2_msgs_common      && dart test     # 29 registration and distro tests
 ```
 
 The end-to-end tests spawn a local Tornado server speaking the rosbridge
@@ -66,5 +66,5 @@ protocol, so they need no ROS install. They skip themselves if `python3` or
 A fake bridge agrees with whatever the client sends, and every serious bug
 this project has had passed against one. So the `example/real_*_check.dart`
 programs, and a browser test, run against a real `rosbridge_suite` with the
-ROS fixtures in `packages/ros2_client/tool/robot_fixtures/`; most recently
-rosbridge 4.2.1 and Nav2 on Lyrical. See each package's README.
+ROS fixtures in `packages/ros2_client/tool/robot_fixtures/`; for 0.5.0,
+rosbridge 2.7.1 on Jazzy and 4.2.1 on Lyrical. See each package's README.

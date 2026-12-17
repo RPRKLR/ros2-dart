@@ -42,19 +42,36 @@ Do not add `params_glob:="[*]"`, which earlier versions of this guide
 recommended. Current rosbridge lists every parameter without a glob, and that
 value stops the launch: YAML reads `*` as an alias.
 
-### Known problems in rosbridge 4.2.1 (Lyrical)
+### Large messages on Fast DDS: set `LARGE_DATA`
 
-All silent from the client's side, with the error only on the robot console:
+On Fast DDS, the default RMW on Jazzy and Lyrical, a best-effort subscription
+through rosbridge to a large message gets almost nothing. Measured with a
+640×480 `rgb8` image (921 KB) on Lyrical: best-effort got 0 images in 8 s,
+reliable got every one, and with Cyclone DDS both did. Camera, point cloud
+and depth topics are best-effort, and `QosProfile.auto` chooses best-effort
+for any volatile publisher, so this bites by default. In the environment of
+the bridge and of the nodes publishing large topics:
+
+```bash
+export FASTDDS_BUILTIN_TRANSPORTS=LARGE_DATA
+```
+
+With it, the same image arrives at the full 10 Hz in every QoS. (A robot on
+Cyclone DDS, `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp`, needs nothing.)
+
+### Known rosbridge problems
+
+All silent from the client's side, with the error only on the robot console.
+Measured on 2.7.1 (Jazzy) and 4.2.1 (Lyrical):
 
 - **CBOR drops any message with a `byte` field**, such as
-  `diagnostic_msgs/DiagnosticStatus`. Subscribe to those topics with
-  `Compression.none`; `RosDiagnosticsPanel` already does.
+  `diagnostic_msgs/DiagnosticStatus`. Since 0.5.0 the client subscribes to
+  those types in JSON by itself, when their codec is generated.
+- **A `byte[]` field**, as in `std_msgs/ByteMultiArray`, **cannot be received
+  in either encoding.**
 - **Bounded strings (`string<=N`) and `wstring`s cannot pass through** in
-  either direction. A custom message using one cannot be used over this
-  bridge.
-- **Large images arrive seconds late or not at all** (measured with
-  640×480 `rgb8`), while plain ROS receives the same topic at full rate.
-  Not yet understood; test your camera topics before relying on them.
+  either direction (4.2.1). A custom message using one cannot be used over
+  this bridge.
 
 ### Off the local network
 
@@ -78,9 +95,9 @@ ros2 node list           # /rosbridge_websocket and /rosapi
 
 ```yaml
 dependencies:
-  ros2_client: ^0.4.0        # pure Dart: topics, services, actions, TF
-  ros2_flutter: ^0.4.0       # optional: widgets
-  ros2_msgs_common: ^0.4.0   # optional: nav2, control, markers, diagnostics
+  ros2_client: ^0.5.0        # pure Dart: topics, services, actions, TF
+  ros2_flutter: ^0.5.0       # optional: widgets
+  ros2_msgs_common: ^0.5.0   # optional: nav2, control, markers, diagnostics
 ```
 
 `ros2_client` alone is enough for a console tool, a server, or a CLI. Add

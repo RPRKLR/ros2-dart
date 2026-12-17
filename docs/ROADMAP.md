@@ -18,7 +18,58 @@ Nothing published offers typed messages, ROS 2 actions, QoS control, or
 resilience. That is the opening this project targets — the gap is real and
 nobody currently holds it.
 
-## Next release: 0.4.0
+## Next release: 0.5.0
+
+**Theme: what a debugging app needs.** Drawn from building a read-only,
+RViz-like debugger on 0.4.0: every item is something it had to work around.
+Every client change was checked against rosbridge 2.7.1 (Jazzy, in a
+container) and 4.2.1 (Lyrical), each with a control showing the failure it
+prevents.
+
+### Client (`ros2_client`)
+
+- [x] **`QosProfile.auto`**: no `qos` sent, the bridge matches the
+      publishers. Default for `subscribeJson`. Limit measured and
+      documented: the bridge decides on its first subscription to a topic.
+- [x] **JSON for types CBOR cannot carry**: `MessageCodec.cborSafe`, set by
+      the generator for any type holding a `byte`, transitively.
+- [x] **`statsFor` / `watchStats`**: rate, bandwidth, drops, decode errors.
+- [x] **`diagnoseTopic`**: no topic, no publisher, type mismatch, or silent.
+- [x] **`readOnly: true`**, with a `rosapi` idle probe instead of a publish.
+- [x] **TF**: `lookupWithFallback` and `frameInfo`.
+
+### Messages (`ros2_msgs_common`)
+
+- [x] `rcl_interfaces` and `map_msgs` in every distro; CBOR-unsafe codecs
+      marked. `regenerate_in_docker.sh` works with Podman.
+
+### Widgets (`ros2_flutter`)
+
+- [x] **A 3D view**, `package:ros2_flutter/viz.dart`: grid, tf, clouds,
+      scans, maps and costmaps, paths, poses, polygons, markers, an
+      app-supplied robot model, a displays panel. Displays use `auto`, show
+      rate and bandwidth, and explain silence.
+- [x] `RosMessageView`, `RosTfTreeView`, `RosLogView`, `RosTopicPicker`.
+- [x] `RosConnection` defaults to CBOR, as the client does.
+
+### Found
+
+- [x] **The 0.4.0 "slow images" were Fast DDS**, not rosbridge: best-effort
+      large messages get nothing through the bridge on Fast DDS, all of them
+      on Cyclone DDS, and `FASTDDS_BUILTIN_TRANSPORTS=LARGE_DATA` fixes it.
+- [ ] **`byte[]` cannot be received in either encoding** on 2.7.1 and 4.2.1.
+      Worth reporting upstream with the `byte` CBOR bug.
+- [ ] **The 3D view has no depth buffer**, draws marker meshes not at all,
+      and spheres and cylinders as boxes. A URDF model from
+      `/robot_description` is still to come.
+
+### Not in 0.5.0: Foxglove
+
+Dropped from the 0.5 slot. A debugging app over Wi-Fi is limited by
+bandwidth, not decoding, and CDR is about the size of CBOR, so the heavy
+topics would cost the same.
+
+## 0.4.0
 
 **Theme: finish navigating from the app.** What 0.3.0 left: placing a goal
 on the map, the diagnostics panel, and a browser making a service call and
@@ -580,7 +631,7 @@ that asked for it. The client says so on `status`.
   size by ~25% against base64 JSON, and deflate on already-compressed image
   payloads buys little.
 
-## v0.5 — Foxglove transport
+## v0.5 — Foxglove transport (not in 0.5.0, see above)
 
 **Worth re-justifying before starting.** The original case was that Foxglove is
 "genuinely faster (C++ server, binary schemas)". That was written when this

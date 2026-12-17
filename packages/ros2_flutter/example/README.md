@@ -8,6 +8,8 @@ A robot control panel built with `ros2_flutter`, in three tabs:
   before letting go to aim it), with progress, cancel, the reason Nav2 gives
   when it gives up, and a costmap reset.
 - **Health**: the robot's `/diagnostics`, worst first.
+- **3D**: an RViz-like view of the map, costmaps, scan, plans and tf.
+- **Inspect**: every topic, echoed when tapped; the tf tree; `/rosout`.
 
 Navigate and Health use `ros2_msgs_common`'s Lyrical classes. For a Humble or
 Jazzy robot, change the distro in the imports of `lib/navigation.dart` and

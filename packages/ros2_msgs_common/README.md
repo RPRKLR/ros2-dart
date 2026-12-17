@@ -11,8 +11,8 @@ core types it already bundles — `Twist`, `Pose`, `PoseStamped`, `LaserScan`,
 
 ```yaml
 dependencies:
-  ros2_client: ^0.4.0
-  ros2_msgs_common: ^0.4.0
+  ros2_client: ^0.5.0
+  ros2_msgs_common: ^0.5.0
 ```
 
 ```dart
@@ -76,12 +76,14 @@ Humble, as they were before Jazzy was added.
 | Library | Humble | Jazzy | Lyrical | What it covers |
 |---|---|---|---|---|
 | `nav2_msgs` | 81 | 104 | 119 | Nav2: costmaps, behaviour trees, navigation actions; Jazzy adds docking and GPS waypoints, Lyrical routes and exclusion zones |
-| `control_msgs` | 39 | 53 | 69 | ros2_control: joint trajectories, gripper commands, PID state; Lyrical adds hardware status |
+| `control_msgs` | 39 | 54 | 69 | ros2_control: joint trajectories, gripper commands, PID state; Lyrical adds hardware status |
 | `geometry_msgs` | 25 | 25 | 24 | Everything the client does not bundle — `Polygon`, `Accel`, `Wrench`, the covariance-stamped variants |
 | `geographic_msgs` | — | 24 | 24 | `GeoPoint`, `GeoPose`, for GPS waypoint following |
 | `std_msgs` | 23 | 23 | 23 | The remaining scalar wrappers and `MultiArray` types |
 | `visualization_msgs` | 14 | 14 | 14 | `Marker`, `MarkerArray`, `InteractiveMarker` |
 | `lifecycle_msgs` | 12 | 12 | 12 | Managed-node states and transitions |
+| `rcl_interfaces` | 23 | 29 | 29 | `/rosout`'s `Log`, `ParameterEvent`, and the parameter services |
+| `map_msgs` | 16 | 16 | 16 | `OccupancyGridUpdate`, for Nav2's `*/costmap_updates` |
 | `nav_msgs` | — | — | 12 | The `nav_msgs` types the client does not bundle: `GetPlan`, `GridCells`, `Trajectory` |
 | `diagnostic_msgs` | 7 | 7 | 7 | `DiagnosticArray`, `DiagnosticStatus` |
 | `tf2_msgs` | 6 | 6 | 6 | `FrameGraph`, `LookupTransform`, `TF2Error` |
@@ -90,14 +92,23 @@ Humble, as they were before Jazzy was added.
 | `trajectory_msgs` | 4 | 4 | 4 | `JointTrajectory` and its points |
 | `unique_identifier_msgs` | 1 | 1 | 1 | `UUID` |
 
-221 messages for Humble, 282 for Jazzy and 324 for Lyrical, plus their
-services and actions, in about 1.5 MB of source. An app compiles only the
+260 messages for Humble, 328 for Jazzy and 369 for Lyrical, plus their
+services and actions, in about 1.7 MB of source. An app compiles only the
 distro it imports.
 
 Note that `geometry_msgs` and `std_msgs` here hold only the types
 `ros2_client` does not already provide. `Twist` comes from `ros2_client`;
 `Wrench` comes from here. Both are in scope at once, and neither shadows the
 other — a generated class that referenced `Twist` refers to the client's.
+
+## Types rosbridge cannot send in CBOR
+
+rosbridge 2.7.1 and 4.2.1 drop any message holding a `byte` field when CBOR
+is asked for: `DiagnosticArray`, `ParameterEvent`, `std_msgs/Byte` and those
+holding them. Their codecs here are registered with `cborSafe: false`, and
+`ros2_client` 0.5.0 subscribes to them in JSON unless you name a compression.
+A `byte[]` field, as in `std_msgs/ByteMultiArray`, cannot be received through
+those bridges in either encoding.
 
 ## Checking a distro against a real robot
 

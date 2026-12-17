@@ -54,6 +54,11 @@ RosConnection(
 | `RosLaserScanView` | Top-down lidar plot |
 | `RosMapView` | `OccupancyGrid` map with pan and zoom, the robot placed from tf, and an optional goal picker |
 | `RosDiagnosticsPanel<T>` | The robot's `/diagnostics`, worst first, with silent components marked stale |
+| `RosVizView` | An RViz-like 3D view; in `package:ros2_flutter/viz.dart` |
+| `RosMessageView` | One topic as `ros2 topic echo` shows it, with rate and bandwidth |
+| `RosTfTreeView` | The tf tree with update rates, stopped frames and split trees |
+| `RosLogView` | `/rosout`, filtered by level and text, from a `RosLogStore` |
+| `RosTopicPicker` | The robot's topics, filtered by type and text |
 | `TeleopJoystick` | Analogue thumb-stick publishing `Twist` |
 | `TeleopPad` | Discrete D-pad publishing `Twist` |
 | `TfFrameBuilder` | Resolves a tf2 transform between two frames and rebuilds as it moves |
@@ -121,6 +126,57 @@ RosTopicBuilder<LaserScan>(
   ),
 )
 ```
+
+## A 3D view
+
+```dart
+import 'package:ros2_flutter/viz.dart';
+
+final scene = VizScene(client);    // grid, map, costmaps, scan, plans, tf
+RosVizView(scene: scene)
+```
+
+`RosVizView` is RViz-like: point clouds, laser scans, maps and costmaps,
+paths, poses, pose arrays, polygons, markers and tf, in an orbit camera
+(one finger orbits; two pan, pinch and twist), with a displays panel to add,
+hide, rate-limit and configure them, a top-down view, follow, pause and a
+floor measuring tool.
+
+Each display subscribes only while shown, with `QosProfile.auto`, so there is
+no "latched" setting to get wrong. Its status line gives the rate and
+bandwidth, or, when nothing arrives, the reason from `diagnoseTopic`: nothing
+publishes the topic, it is another type, or most likely QoS. A point cloud
+of a few hundred kilobytes at 15 Hz is tens of megabits a second, so clouds
+start rate-limited.
+
+Your robot is yours to draw. `VizDisplayKind.robotModel` takes a function
+from the base pose and the latest `JointState` to boxes:
+
+```dart
+final robot = VizDisplayKind.robotModel(
+  (base, joints) => [SceneBox(base, 0.7, 0.4, 0.3, Colors.grey)],
+);
+final scene = VizScene(
+  client,
+  kinds: [...VizDisplayKind.builtIn, robot],
+  onChanged: () => prefs.setString('view', jsonEncode(scene.toJson())),
+);
+```
+
+Subclass `VizDisplay` for anything else. `VizScene.toJson` and `restore` save
+and load the set-up wherever you keep it. It draws on a `Canvas` with no
+depth buffer, so later layers are on top, which in a debugger keeps a path
+from hiding inside a cloud. Marker meshes are not drawn, and spheres and
+cylinders are drawn as boxes.
+
+## Debugging widgets
+
+`RosMessageView(topic: '/odom')` is `ros2 topic echo` with rate, bandwidth,
+pause and copy. Numbers report their path when tapped, for plotting them;
+`formatMessage` and `messageRows` are there for your own views.
+`RosTfTreeView()` shows each frame's transform and rate, frames whose
+publisher stopped, and a split tree. `RosLogView(store: RosLogStore(client))`
+keeps `/rosout` while the app runs, filtered by level and text.
 
 ## Picking a navigation goal
 
@@ -199,9 +255,9 @@ See `test/widgets_test.dart` for a complete fake transport in ~25 lines.
 
 ## Example
 
-`example/` is a full control panel in three tabs: Drive (telemetry, camera,
-lidar, map and teleop), Navigate (Nav2 goals picked on the map) and Health
-(diagnostics).
+`example/` is a full control panel in five tabs: Drive (telemetry, camera,
+lidar, map and teleop), Navigate (Nav2 goals picked on the map), Health
+(diagnostics), 3D, and Inspect (topics, tf and logs).
 
 ```bash
 cd example && flutter run
