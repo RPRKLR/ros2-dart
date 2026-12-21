@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.0 (unreleased)
+## 0.6.0
 
 Checked against rosbridge 2.7.1 (Jazzy) and 4.2.1 (Lyrical) with
 `example/real_v060_check.dart`.

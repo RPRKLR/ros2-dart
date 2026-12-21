@@ -18,7 +18,7 @@ Nothing published offers typed messages, ROS 2 actions, QoS control, or
 resilience. That is the opening this project targets — the gap is real and
 nobody currently holds it.
 
-## Next release: 0.6.0
+## 0.6.0
 
 **Theme: trust what you see.** An app could say "connected" while showing the
 robot where it was seconds ago, and a moment once passed was gone. Client
