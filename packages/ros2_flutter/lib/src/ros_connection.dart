@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import 'package:ros2_client/ros2_client.dart';
 
@@ -15,6 +17,9 @@ class RosConnection extends StatefulWidget {
     this.reconnectPolicy = const ReconnectPolicy(),
     this.defaultCompression = Compression.cbor,
     this.reconnectOnResume = true,
+    this.pauseWhenHidden = false,
+    this.keepWhenHidden = const {},
+    this.hiddenGrace = const Duration(seconds: 5),
     super.key,
   })  : client = null,
         closeClientOnDispose = true;
@@ -32,6 +37,9 @@ class RosConnection extends StatefulWidget {
     required this.child,
     this.closeClientOnDispose = false,
     this.reconnectOnResume = true,
+    this.pauseWhenHidden = false,
+    this.keepWhenHidden = const {},
+    this.hiddenGrace = const Duration(seconds: 5),
     super.key,
   })  : uri = null,
         reconnectPolicy = const ReconnectPolicy(),
@@ -58,6 +66,20 @@ class RosConnection extends StatefulWidget {
 
   /// Reconnect when the app is resumed from the background.
   final bool reconnectOnResume;
+
+  /// Stop receiving topics while the app is hidden, and take them up again
+  /// when it is back: a phone in a pocket need not download the lidar.
+  ///
+  /// Streams stay open and go quiet meanwhile. Latched topics deliver again
+  /// on return; see `TopicStats.subscribedAt`.
+  final bool pauseWhenHidden;
+
+  /// Topics [pauseWhenHidden] leaves running, such as those behind alerts.
+  final Set<String> keepWhenHidden;
+
+  /// How long the app must be hidden first, so a glance at another app does
+  /// not drop and restart everything.
+  final Duration hiddenGrace;
 
   /// The nearest client above [context].
   ///
@@ -103,6 +125,9 @@ class _RosConnectionState extends State<RosConnection>
   late Ros2Client _client;
   TfListener? _tf;
 
+  /// Running from the app being hidden until its subscriptions are held.
+  Timer? _hiding;
+
   /// Built lazily so apps that never touch TF never subscribe to `/tf`.
   TfListener _sharedTf() {
     var tf = _tf;
@@ -145,7 +170,7 @@ class _RosConnectionState extends State<RosConnection>
   void didUpdateWidget(RosConnection oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.uri != widget.uri || oldWidget.client != widget.client) {
-      final old = _client;
+      final old = _client..releaseSubscriptions();
       _disposeTf();
       _client = _build();
       _connect();
@@ -164,6 +189,14 @@ class _RosConnectionState extends State<RosConnection>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _hiding?.cancel();
+      _hiding = null;
+      _client.releaseSubscriptions();
+    } else if (state != AppLifecycleState.inactive && widget.pauseWhenHidden) {
+      _hiding ??= Timer(widget.hiddenGrace,
+          () => _client.holdSubscriptions(except: widget.keepWhenHidden));
+    }
     if (!widget.reconnectOnResume) return;
     if (state == AppLifecycleState.resumed && !_client.isConnected) {
       _connect();
@@ -173,6 +206,8 @@ class _RosConnectionState extends State<RosConnection>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _hiding?.cancel();
+    _client.releaseSubscriptions(); // The client may outlive this widget.
     _disposeTf();
     if (widget.client == null || widget.closeClientOnDispose) {
       _client.close();

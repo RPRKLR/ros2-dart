@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:ros2_client/ros2_client.dart';
 
 import 'display.dart';
@@ -124,15 +126,14 @@ class TfDisplay extends VizDisplay {
   @override
   void draw(SceneCanvas canvas, VizScene scene) {
     final buffer = scene.tf.buffer;
-    final fixed = scene.fixedFrame;
     for (final frame in buffer.frames) {
-      final pose = buffer.lookup(fixed, frame);
+      final pose = scene.tryPoseOf(frame);
       if (pose == null) continue;
       canvas.axes(pose, length: length.value);
       final at = pose.translation;
       if (links.value) {
         final parent = buffer.parentOf(frame);
-        final to = parent == null ? null : buffer.lookup(fixed, parent);
+        final to = parent == null ? null : scene.tryPoseOf(parent);
         if (to != null) {
           canvas.segments(
             canvas.world,
@@ -151,12 +152,13 @@ class TfDisplay extends VizDisplay {
 }
 
 class PointSet {
-  PointSet(this.frame, this.stamp, this.xyz, this.bins);
+  PointSet(this.frame, this.stamp, this.xyz, this.bins, {DateTime? arrived})
+      : arrived = arrived ?? DateTime.now();
   final String frame;
   final RosTime stamp;
   final Float32List xyz;
   final Uint8List? bins;
-  final DateTime arrived = DateTime.now();
+  final DateTime arrived;
 
   RosTransform? _pose;
   String? _poseIn;
@@ -166,16 +168,13 @@ class PointSet {
   RosTransform poseIn(VizScene scene) {
     final fixed = scene.fixedFrame;
     if (_poseIn == fixed) return _pose!;
-    final found = scene.tf.buffer.lookupWithFallback(fixed, frame, time: stamp);
-    if (found == null) {
-      // Throws with the reason, which the display shows.
-      return scene.tf.buffer.lookupOrThrow(fixed, frame);
-    }
-    if (!found.isLatest) {
-      _poseIn = fixed;
-      _pose = found.transform;
-    }
-    return found.transform;
+    // A zero stamp means "latest" to tf, which on looking back is the future.
+    final measured = stamp.sinceEpoch == Duration.zero
+        ? null
+        : scene.tf.buffer.lookup(fixed, frame, time: stamp);
+    if (measured == null) return scene.poseOf(frame);
+    _poseIn = fixed;
+    return _pose = measured;
   }
 }
 
@@ -205,11 +204,12 @@ abstract class PointsDisplay extends VizDisplay {
   );
   final _clouds = <PointSet>[];
 
+  @override
+  Duration get memory => Duration(milliseconds: (decay.value * 1000).round());
+
   void push(PointSet cloud) {
     _clouds.add(cloud);
-    final oldest = cloud.arrived.subtract(
-      Duration(milliseconds: (decay.value * 1000).round()),
-    );
+    final oldest = cloud.arrived.subtract(memory);
     _clouds.removeWhere((c) => c != cloud && c.arrived.isBefore(oldest));
     if (decay.value == 0) _clouds.removeRange(0, _clouds.length - 1);
     var total = _clouds.fold(0, (sum, c) => sum + c.xyz.length ~/ 3);
@@ -265,10 +265,14 @@ class CloudDisplay extends PointsDisplay {
   );
   final color = VizColorOption('color', 'Colour', 0xFF7CC4FF);
 
+  /// Leaves out points at exactly (0, 0, 0), which some lidars pad with.
+  final skipZero = VizSwitchOption('skipZero', 'Skip points at origin', true);
+
   @override
   List<VizOption<Object>> get options => [
         size,
         decay,
+        skipZero,
         colorBy,
         minZ,
         maxZ,
@@ -279,24 +283,25 @@ class CloudDisplay extends PointsDisplay {
   void onMessage(Map<String, Object?> json) {
     final cloud = PointCloud2.fromJson(json);
     final reader = cloud.reader();
-    final xyz = reader.xyz();
-    Uint8List? bins;
-    // Points without a position are skipped by xyz(), so the two arrays only
-    // line up when none were.
-    if (colorBy.value == 'intensity' &&
-        reader.has('intensity') &&
-        xyz.length == reader.length * 3) {
-      bins = _intensityBins(reader);
-    }
-    push(PointSet(cloud.header.frameId, cloud.header.stamp, xyz, bins));
+    final byIntensity = colorBy.value == 'intensity' && reader.has('intensity');
+    final kept = byIntensity ? <int>[] : null;
+    final xyz = reader.xyz(skipZero: skipZero.value, kept: kept);
+    final bins = kept == null ? null : _intensityBins(reader, kept);
+    push(PointSet(
+      cloud.header.frameId,
+      cloud.header.stamp,
+      xyz,
+      bins,
+      arrived: messageTime,
+    ));
   }
 
-  /// Spreads the cloud's own intensity range over the colours.
-  static Uint8List _intensityBins(PointCloudReader reader) {
-    final values = Float32List(reader.length);
+  /// Spreads the [kept] points' own intensity range over the colours.
+  static Uint8List _intensityBins(PointCloudReader reader, List<int> kept) {
+    final values = Float32List(kept.length);
     var low = double.infinity, high = double.negativeInfinity;
     for (var i = 0; i < values.length; i++) {
-      final v = values[i] = reader.readFloat('intensity', i);
+      final v = values[i] = reader.readFloat('intensity', kept[i]);
       if (!v.isFinite) continue;
       low = math.min(low, v);
       high = math.max(high, v);
@@ -351,6 +356,7 @@ class ScanDisplay extends PointsDisplay {
         scan.header.stamp,
         Float32List.sublistView(xyz, 0, n),
         null,
+        arrived: messageTime,
       ),
     );
   }
@@ -390,6 +396,45 @@ class MapDisplay extends VizDisplay {
 
   /// The grid and settings the newest picture was asked for.
   (OccupancyGrid, String, double)? _asked;
+
+  /// The newest grid received, whatever is shown, for patches to apply to.
+  Map<String, Object?>? _whole;
+  StreamSubscription<JsonMessage>? _updates;
+
+  /// Also takes the patches Nav2 publishes beside a costmap it does not send
+  /// whole. Neither throttled nor dropped: each one matters.
+  @override
+  void attach(VizScene scene) {
+    super.attach(scene);
+    if (!enabled || topic.isEmpty) return;
+    _updates ??= scene.client
+        .subscribeJson('${topic}_updates',
+            type: 'map_msgs/msg/OccupancyGridUpdate')
+        .listen((message) {
+      final whole = _whole;
+      final patched = whole == null ? null : patchGrid(whole, message.data);
+      if (patched != null) receive(patched);
+    });
+  }
+
+  @override
+  void detach() {
+    unawaited(_updates?.cancel());
+    _updates = null;
+    super.detach();
+  }
+
+  @override
+  void receive(Map<String, Object?> body) {
+    _whole = body;
+    super.receive(body);
+  }
+
+  @override
+  void forget() {
+    _whole = null;
+    super.forget();
+  }
 
   @override
   void clear() {
@@ -463,6 +508,36 @@ class MapDisplay extends VizDisplay {
       info.height * info.resolution,
     );
   }
+}
+
+/// An `OccupancyGrid` message with a `map_msgs/OccupancyGridUpdate` applied, or
+/// `null` if the update does not fit it.
+@visibleForTesting
+Map<String, Object?>? patchGrid(
+  Map<String, Object?> grid,
+  Map<String, Object?> update,
+) {
+  final info = Field.asMessage(grid['info'], MapMetaData.fromJson);
+  final cells = Field.asInt8List(grid['data']);
+  final patch = Field.asInt8List(update['data']);
+  final x = Field.intAt(update, 'x'), y = Field.intAt(update, 'y');
+  final w = Field.intAt(update, 'width'), h = Field.intAt(update, 'height');
+  if (x < 0 ||
+      y < 0 ||
+      w <= 0 ||
+      h <= 0 ||
+      x + w > info.width ||
+      y + h > info.height ||
+      patch.length < w * h ||
+      cells.length < info.width * info.height) {
+    return null;
+  }
+  final data = Int8List.fromList(cells);
+  for (var row = 0; row < h; row++) {
+    final at = (y + row) * info.width + x;
+    data.setRange(at, at + w, patch, row * w);
+  }
+  return {...grid, 'header': update['header'], 'data': data};
 }
 
 class PathDisplay extends VizDisplay {
@@ -558,6 +633,11 @@ class PoseDisplay extends VizDisplay {
   String _frame = '';
   Pose? _pose;
   final _trail = <Point>[];
+
+  /// A trail is measured in metres, so any message may be part of it.
+  @override
+  Duration get memory =>
+      trail.value > 0 ? const Duration(days: 1) : Duration.zero;
 
   @override
   void clear() {

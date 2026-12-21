@@ -44,10 +44,10 @@ class VizMarker {
 }
 
 class _Shown {
-  _Shown(this.marker)
+  _Shown(this.marker, DateTime arrived)
       : expires = marker.lifetime.sec == 0 && marker.lifetime.nanosec == 0
             ? null
-            : DateTime.now().add(
+            : arrived.add(
                 Duration(
                   seconds: marker.lifetime.sec,
                   microseconds: marker.lifetime.nanosec ~/ 1000,
@@ -63,6 +63,10 @@ class MarkerDisplay extends VizDisplay {
   MarkerDisplay() : super(VizDisplayKind.marker, name: 'Markers');
 
   final _markers = <(String, int), _Shown>{};
+
+  /// A marker stands until deleted.
+  @override
+  Duration get memory => const Duration(days: 1);
 
   @override
   void clear() {
@@ -82,7 +86,7 @@ class MarkerDisplay extends VizDisplay {
         case VizMarker.delete:
           _markers.remove((m.ns, m.id));
         default:
-          _markers[(m.ns, m.id)] = _Shown(m);
+          _markers[(m.ns, m.id)] = _Shown(m, messageTime);
       }
     }
   }
@@ -104,7 +108,7 @@ class MarkerDisplay extends VizDisplay {
 
   @override
   void draw(SceneCanvas canvas, VizScene scene) {
-    final now = DateTime.now();
+    final now = scene.viewTime ?? scene.clock();
     _markers.removeWhere((_, s) => s.expires?.isBefore(now) ?? false);
     String? error;
     for (final s in _markers.values) {

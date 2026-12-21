@@ -203,7 +203,7 @@ class _RosMessageViewState extends State<RosMessageView> {
   }
 
   static String _kib(double bytesPerSecond) =>
-      '${(bytesPerSecond / 1024).toStringAsFixed(1)} KiB/s';
+      '${(bytesPerSecond / 1024).toStringAsFixed(1)} KiB/s uncompressed';
 }
 
 class _RowTile extends StatelessWidget {

@@ -27,6 +27,7 @@ export 'src/viz/display.dart'
         VizLevel,
         VizNumberOption,
         VizOption,
+        VizRecord,
         VizStatus,
         VizSwitchOption;
 export 'src/viz/displays.dart'
