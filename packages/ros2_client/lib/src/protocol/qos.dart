@@ -100,6 +100,12 @@ final class QosProfile {
   /// earlier, where a transient-local subscription would. For `/map` and the
   /// like, subscribe after the publisher is up, or use [transientLocal].
   ///
+  /// **Latched history:** a latched publisher that keeps several messages
+  /// sends them all in one burst, on the first subscribe and again after
+  /// every reconnect. They are old, however new they look on arrival; an app
+  /// that raises alerts should compare their stamps with
+  /// `TopicStats.subscribedAt`.
+  ///
   /// Verified against rosbridge 2.7.1 (Jazzy) and 4.2.1 (Lyrical) with
   /// `example/real_qos_auto_check.dart`.
   ///

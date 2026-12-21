@@ -220,7 +220,8 @@ final class Ros2Client {
   ///
   /// For a monitoring or debugging app that must never command anything:
   /// [advertise], [publishOnce], [sendGoal], and service calls other than
-  /// `rosapi`'s read-only queries throw [ReadOnlyClientError] instead of
+  /// `rosapi`'s queries and nodes' own parameter reads (`get_parameters` and
+  /// its kin, so `nodeParameters` works) throw [ReadOnlyClientError] instead of
   /// reaching the bridge. That includes `setParam`, which goes through
   /// `/rosapi/set_param`. Subscriptions and introspection work as usual.
   ///
@@ -707,7 +708,7 @@ final class Ros2Client {
         if (_isTransientLocal(listener.subscribeCommand)) _latched[topic] = [];
         _topicCounters[topic] = TopicCounter(topic, throttleRate: throttleRate);
         if (fragmentSize != null) _fragmenting = true;
-        _send(listener.subscribeCommand);
+        if (isConnected) _startBridgeSubscription(topic);
       },
       // A paused subscription is the only signal Dart gives that the consumer
       // is behind, and it is the one `await for` and StreamBuilder both
@@ -724,7 +725,7 @@ final class Ros2Client {
         // The bridge knows the topic by the id of whichever listener came
         // first, which need not be this one.
         final bridgeSub = _bridgeSubscriptions.remove(topic);
-        if (bridgeSub == null) return;
+        if (bridgeSub == null || _isHeld(topic)) return;
         _send({'op': Op.unsubscribe, 'id': bridgeSub['id'], 'topic': topic});
         // Deliberately does not close `controller`: Dart already tears the
         // stream down after onCancel, and awaiting close() here deadlocks
@@ -1093,7 +1094,78 @@ final class Ros2Client {
     for (final entry in _advertised.values) {
       _sendDirect(entry.command);
     }
-    _bridgeSubscriptions.values.forEach(_sendDirect);
+    _bridgeSubscriptions.keys.forEach(_startBridgeSubscription);
+  }
+
+  /// Asks the bridge for [topic], unless [holdSubscriptions] is keeping it
+  /// back. A latched publisher then sends its history again, so what is held
+  /// for listeners joining later starts over.
+  void _startBridgeSubscription(String topic) {
+    if (_isHeld(topic)) return;
+    _latched[topic]?.clear();
+    _topicCounters[topic]?.subscribedAt = DateTime.now();
+    _sendDirect(_bridgeSubscriptions[topic]!);
+  }
+
+  /// The topics to keep while subscriptions are held, or `null` when none are.
+  Set<String>? _heldExcept;
+
+  /// Whether [holdSubscriptions] is in force.
+  bool get isHoldingSubscriptions => _heldExcept != null;
+
+  /// The client's own idle probe is never held: without its echo a healthy
+  /// link would look dead.
+  bool _isHeld(String topic) =>
+      _heldExcept != null &&
+      !_heldExcept!.contains(topic) &&
+      !topic.startsWith(_probePrefix);
+
+  /// Stops the bridge sending every subscribed topic but those in [except],
+  /// until [releaseSubscriptions]. Streams stay open and simply go quiet, and
+  /// a topic subscribed meanwhile waits too.
+  ///
+  /// For an app nobody is looking at; `RosConnection(pauseWhenHidden: true)`
+  /// in `ros2_flutter` calls it. Service calls, goals and publishing go on.
+  void holdSubscriptions({Set<String> except = const {}}) {
+    if (_heldExcept != null) return;
+    _heldExcept = except;
+    if (!isConnected) return;
+    for (final MapEntry(key: topic, value: command)
+        in _bridgeSubscriptions.entries) {
+      if (!_isHeld(topic)) continue;
+      _sendDirect({'op': Op.unsubscribe, 'id': command['id'], 'topic': topic});
+    }
+  }
+
+  /// Undoes [holdSubscriptions]. Latched topics deliver their messages again.
+  void releaseSubscriptions() {
+    final except = _heldExcept;
+    if (except == null) return;
+    final held = _bridgeSubscriptions.keys.where(_isHeld).toList();
+    _heldExcept = null;
+    // Offline, reconnecting subscribes to everything anyway.
+    if (isConnected) held.forEach(_startBridgeSubscription);
+  }
+
+  /// Round trips in progress, which are not work to wait for: see
+  /// [_checkAlive].
+  int _pings = 0;
+
+  /// Times a trivial request, `/rosapi/get_time`, there and back.
+  ///
+  /// The answer waits behind whatever the bridge has queued for this client,
+  /// so on a link slower than the data it shows how far behind the data is.
+  /// `LinkMonitor` calls it regularly. Throws like any service call when
+  /// there is no answer within [timeout], as there never is without `rosapi`.
+  Future<Duration> ping({Duration timeout = const Duration(seconds: 4)}) async {
+    final watch = Stopwatch()..start();
+    _pings++;
+    try {
+      await callServiceJson('/rosapi/get_time', const {}, timeout: timeout);
+      return watch.elapsed;
+    } finally {
+      _pings--;
+    }
   }
 
   void _sendDirect(Map<String, Object?> command) {
@@ -1148,12 +1220,19 @@ final class Ros2Client {
     if (readOnly) throw ReadOnlyClientError(what);
   }
 
-  /// `rosapi`'s queries, which a read-only client may still make. Everything
-  /// under `/rosapi/` reads the graph except these two.
-  static bool _isReadOnlyQuery(String service) =>
-      service.startsWith('/rosapi/') &&
-      service != '/rosapi/set_param' &&
-      service != '/rosapi/delete_param';
+  /// What a read-only client may still call: `rosapi`, where everything reads
+  /// the graph except two, and the services every node has for reading its
+  /// parameters.
+  static bool _isReadOnlyQuery(String service) => service.startsWith('/rosapi/')
+      ? service != '/rosapi/set_param' && service != '/rosapi/delete_param'
+      : const {
+          'list_parameters',
+          'get_parameters',
+          'describe_parameters',
+          'get_parameter_types',
+        }.contains(service.split('/').last);
+
+  static const _probePrefix = '/_ros2_client/probe_';
 
   /// Starts checking an idle link; see [idleProbeInterval].
   void _startProbing() {
@@ -1163,7 +1242,7 @@ final class Ros2Client {
     _probesUnanswered = 0;
     if (_probe == null && !readOnly) {
       // Once per client: both are replayed on every reconnect after this.
-      final topic = '/_ros2_client/probe_'
+      final topic = '$_probePrefix'
           '${math.Random().nextInt(0x7fffffff).toRadixString(16)}';
       subscribeJson(topic,
               type: _probeCodec.rosType, compression: Compression.none)
@@ -1179,7 +1258,7 @@ final class Ros2Client {
     if (!isConnected) return;
     final silent = DateTime.now().difference(_lastFrameAt);
     if (silent < interval) return;
-    if (_pendingCalls.isNotEmpty || _activeGoals.isNotEmpty) return;
+    if (_pendingCalls.length > _pings || _activeGoals.isNotEmpty) return;
     if (_probesUnanswered >= 2) {
       _emitStatus(RosStatus(
           StatusLevel.warning,

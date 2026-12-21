@@ -15,3 +15,5 @@ packages/ros2_flutter/test/goldens/frames/
 # development. Not committed: they would ship in the published archive and
 # make `pub publish` warn. Recreate with ./tool/link_local.sh
 pubspec_overrides.yaml
+
+__pycache__/

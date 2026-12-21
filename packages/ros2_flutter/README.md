@@ -59,6 +59,9 @@ RosConnection(
 | `RosTfTreeView` | The tf tree with update rates, stopped frames and split trees |
 | `RosLogView` | `/rosout`, filtered by level and text, from a `RosLogStore` |
 | `RosTopicPicker` | The robot's topics, filtered by type and text |
+| `RosParametersView` | One node's parameters, read-only, with a filter |
+| `RosLivePlot` | A moving plot of the last 30 seconds, from `RosTimeSeries` |
+| `RosLinkStatus` | The measured delay of the link, or "no answer" |
 | `TeleopJoystick` | Analogue thumb-stick publishing `Twist` |
 | `TeleopPad` | Discrete D-pad publishing `Twist` |
 | `TfFrameBuilder` | Resolves a tf2 transform between two frames and rebuilds as it moves |
@@ -168,6 +171,30 @@ and load the set-up wherever you keep it. It draws on a `Canvas` with no
 depth buffer, so later layers are on top, which in a debugger keeps a path
 from hiding inside a cloud. Marker meshes are not drawn, and spheres and
 cylinders are drawn as boxes.
+
+**Rewind.** The view keeps the last 30 seconds of what it shows, and of tf. A
+timeline scrubs through them, with one tap back to live; new messages go on
+being recorded meanwhile. `VizScene(history:, maxHistoryBytes:)` set the
+limits, 30 s and 100 MB. Your own displays rewind too: draw with `resolve` or
+`scene.poseOf`, not with `scene.tf`, which knows only the present.
+
+**Its look** follows your theme: chips and buttons take their shape from
+`chipTheme` and `iconButtonTheme`, and status colours from a
+`RosStatusColors` in `ThemeData.extensions`.
+
+## In the background
+
+```dart
+RosConnection(
+  uri: uri,
+  pauseWhenHidden: true,
+  keepWhenHidden: const {'/diagnostics'},   // still wanted, for alerts
+  child: ...,
+)
+```
+
+stops the robot sending data to an app nobody is looking at, five seconds
+after it is hidden, and starts again when it is back.
 
 ## Debugging widgets
 

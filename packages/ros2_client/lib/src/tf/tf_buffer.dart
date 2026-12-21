@@ -141,13 +141,18 @@ final class _FrameHistory {
   ///
   /// Returns `null` if the time lies outside the buffered window by more than
   /// [tolerance].
-  RosTransform? at(int? micros, Duration tolerance) {
+  ///
+  /// [holdLast] answers with the last sample for any time after it.
+  RosTransform? at(int? micros, Duration tolerance, {bool holdLast = false}) {
     final staticValue = staticTransform;
     // Dynamic samples win when there are any. A frame published on both /tf
     // and /tf_static is a robot-side mistake, but answering from the latched
     // value while live data sits unread in the buffer is the dangerous way to
     // resolve it: the marker stops moving and nothing says why.
     if (samples.isEmpty) return staticValue;
+    if (holdLast && micros != null && micros >= samples.last.stampMicros) {
+      return samples.last.transform;
+    }
     final dynamicValue = _dynamicAt(micros, tolerance);
     return dynamicValue ?? staticValue;
   }
@@ -259,8 +264,12 @@ final class TfBuffer {
   }
 
   /// As [lookup], but throws [TfException] describing the failure.
+  ///
+  /// [holdLast] is for looking back at [time] rather than placing a message:
+  /// a frame not heard from since keeps its last transform, as it did then,
+  /// instead of failing.
   RosTransform lookupOrThrow(String targetFrame, String sourceFrame,
-      {RosTime? time}) {
+      {RosTime? time, bool holdLast = false}) {
     final target = _strip(targetFrame);
     final source = _strip(sourceFrame);
     final micros = time?.sinceEpoch.inMicroseconds;
@@ -303,8 +312,10 @@ final class TfBuffer {
           '(roots "${sourceChain.last}" and "${targetChain.last}")');
     }
 
-    final lcaToSource = _composeDown(sourceChain, lcaInSource, micros);
-    final lcaToTarget = _composeDown(targetChain, lcaInTarget, micros);
+    final lcaToSource =
+        _composeDown(sourceChain, lcaInSource, micros, holdLast);
+    final lcaToTarget =
+        _composeDown(targetChain, lcaInTarget, micros, holdLast);
     return lcaToTarget.inverse.compose(lcaToSource);
   }
 
@@ -446,12 +457,13 @@ final class TfBuffer {
   }
 
   /// Composes from `chain[lcaIndex]` down to `chain[0]`.
-  RosTransform _composeDown(List<String> chain, int lcaIndex, int? micros) {
+  RosTransform _composeDown(
+      List<String> chain, int lcaIndex, int? micros, bool holdLast) {
     var result = TransformMath.identity;
     for (var i = lcaIndex - 1; i >= 0; i--) {
       final frame = chain[i];
       final history = _frames[frame]!;
-      final transform = history.at(micros, tolerance);
+      final transform = history.at(micros, tolerance, holdLast: holdLast);
       if (transform == null) {
         throw TfException(
             'No transform for "$frame" at the requested time; buffer holds '

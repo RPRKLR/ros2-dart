@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:ros2_client/ros2_client.dart';
@@ -216,6 +217,28 @@ class VizDisplayKind {
   String toString() => 'VizDisplayKind($id)';
 }
 
+/// One message as it was received, for looking back at.
+class VizRecord {
+  VizRecord(this.at, this.body) : bytes = _sizeOf(body);
+
+  /// When it arrived.
+  final DateTime at;
+  final Map<String, Object?> body;
+
+  /// Roughly what it occupies.
+  final int bytes;
+
+  static int _sizeOf(Object? value) => switch (value) {
+        TypedData() => value.lengthInBytes,
+        String() => 16 + value.length,
+        Map() => value.values.fold(48, (sum, v) => sum + 32 + _sizeOf(v)),
+        // Numbers all alike, so a long array need not be walked.
+        List() when value.isNotEmpty && value.first is num => 8 * value.length,
+        List() => value.fold(16, (sum, v) => sum + 8 + _sizeOf(v)),
+        _ => 8,
+      };
+}
+
 /// One layer of the 3D view, normally fed by one topic.
 ///
 /// Holds a subscription only while enabled and on screen, so a hidden layer
@@ -231,6 +254,11 @@ abstract class VizDisplay {
   /// Upper limit on messages per second, enforced by the bridge. 0 = all.
   double maxRate = 0;
 
+  /// [maxRate] as asked of the bridge; a display overrides it when losing a
+  /// message would do harm.
+  @protected
+  double get bridgeRate => maxRate;
+
   /// The settings the displays panel shows for this display.
   List<VizOption<Object>> get options => const [];
 
@@ -240,6 +268,13 @@ abstract class VizDisplay {
   DateTime? _attachedAt;
   bool _received = false;
   String? _decodeError;
+
+  /// Oldest first. The first may be from before the scene's history starts:
+  /// it is what the display was showing when it does.
+  final _history = <VizRecord>[];
+
+  /// The one last decoded.
+  VizRecord? _shown;
 
   /// Why the topic is silent, once asked; see [status].
   TopicDiagnosis? _diagnosis;
@@ -257,26 +292,132 @@ abstract class VizDisplay {
     _attachedAt = DateTime.now();
     _sub = scene.client
         .subscribeJson(
-      topic,
-      type: type.isEmpty ? null : type,
-      // The bridge matches the publishers: no latched switch, and no
-      // guess that delivers nothing. CBOR unless the type cannot go as
-      // it, which the client works out.
-      qos: QosProfile.auto,
-      throttleRate: maxRate > 0 ? (1000 / maxRate).round() : null,
-      backpressure: Backpressure.latest,
-    )
-        .listen((message) {
-      _received = true;
-      _diagnosis = null;
-      try {
-        onMessage(message.data);
-        _decodeError = null;
-      } on Object catch (e) {
-        _decodeError = '$e';
+          topic,
+          type: type.isEmpty ? null : type,
+          // The bridge matches the publishers: no latched switch, and no
+          // guess that delivers nothing. CBOR unless the type cannot go as
+          // it, which the client works out.
+          qos: QosProfile.auto,
+          throttleRate: bridgeRate > 0 ? (1000 / bridgeRate).round() : null,
+          backpressure: Backpressure.latest,
+        )
+        .listen((message) => receive(message.data));
+  }
+
+  /// Records a message, and shows it unless the scene is looking back.
+  @protected
+  void receive(Map<String, Object?> body) {
+    final scene = this.scene!;
+    _received = true;
+    _diagnosis = null;
+    final record = VizRecord(scene.clock(), body);
+    _history.add(record);
+    _historyBytes += record.bytes;
+    if (scene.viewTime == null) _show(record);
+    scene
+      ..trimHistory()
+      ..repaint();
+  }
+
+  void _show(VizRecord record) {
+    _shown = record;
+    messageTime = record.at;
+    try {
+      onMessage(record.body);
+      _decodeError = null;
+    } on Object catch (e) {
+      _decodeError = '$e';
+    }
+  }
+
+  /// When the message now in [onMessage] arrived, which on looking back is not
+  /// now.
+  @protected
+  DateTime messageTime = DateTime.now();
+
+  /// How far back messages still shape what is drawn: zero when each replaces
+  /// the last, longer for a trail or a cloud that lingers. Looking back
+  /// replays this much.
+  @protected
+  Duration get memory => Duration.zero;
+
+  /// A message is leaving the recorded history. With a [memory], keep what it
+  /// still contributes, and have [clear] start from that: a marker sent once
+  /// must survive looking back long after.
+  @protected
+  void onForgotten(Map<String, Object?> json) {}
+
+  /// Shows what was on screen at [time], or the present when `null`.
+  void showAt(DateTime? time) {
+    var last = _history.length - 1;
+    while (time != null && last >= 0 && _history[last].at.isAfter(time)) {
+      last--;
+    }
+    if (last < 0) {
+      if (_shown != null) _reset();
+      return;
+    }
+    if (identical(_history[last], _shown)) return;
+    var next = last;
+    if (memory > Duration.zero) {
+      final since = _history[last].at.subtract(memory);
+      while (next > 0 && !_history[next - 1].at.isBefore(since)) {
+        next--;
       }
-      scene.repaint();
-    });
+      final shown = _shown == null ? -1 : _history.indexOf(_shown!);
+      if (shown < 0 || shown > last) {
+        _reset();
+      } else if (shown >= next) {
+        next = shown + 1;
+      }
+    }
+    for (; next <= last; next++) {
+      _show(_history[next]);
+    }
+  }
+
+  void _reset() {
+    clear();
+    _shown = null;
+    _received = _history.isNotEmpty;
+  }
+
+  /// Forgets everything received, for a change of topic. Drop what
+  /// [onForgotten] kept before calling this.
+  @mustCallSuper
+  void forget() {
+    _history.clear();
+    _historyBytes = 0;
+    _reset();
+  }
+
+  /// What the recorded messages occupy, roughly.
+  int get historyBytes => _historyBytes;
+  int _historyBytes = 0;
+
+  /// The earliest history start that would let [trimHistory] drop something.
+  DateTime? get nextHistoryStart => _history.length > 1 ? _history[1].at : null;
+
+  /// Drops what is not needed to look back as far as [start]. The message in
+  /// force then stays, however old: a latched map is published once.
+  void trimHistory(DateTime start) {
+    var drop = 0;
+    while (
+        drop + 1 < _history.length && !_history[drop + 1].at.isAfter(start)) {
+      drop++;
+    }
+    for (final record in _history.take(drop)) {
+      _historyBytes -= record.bytes;
+      if (memory > Duration.zero) {
+        messageTime = record.at;
+        try {
+          onForgotten(record.body);
+        } on Object {
+          // Already reported when it was shown.
+        }
+      }
+    }
+    _history.removeRange(0, drop);
   }
 
   void detach() {
@@ -285,7 +426,7 @@ abstract class VizDisplay {
     _attachedAt = null;
   }
 
-  /// Drops what was received, for a change of topic or robot.
+  /// Drops what is drawn.
   @mustCallSuper
   void clear() {
     _received = false;
@@ -304,7 +445,7 @@ abstract class VizDisplay {
   @protected
   RosTransform? resolve(VizScene scene, String frame) {
     try {
-      final t = scene.tf.buffer.lookupOrThrow(scene.fixedFrame, frame);
+      final t = scene.poseOf(frame);
       transformError = null;
       return t;
     } on TfException catch (e) {
@@ -336,6 +477,18 @@ abstract class VizDisplay {
   VizStatus get status {
     if (!enabled) return (level: VizLevel.off, text: 'Hidden');
     final scene = this.scene;
+    if (scene?.viewTime case final time? when needsTopic) {
+      if (_decodeError ?? transformError case final error?) {
+        return (level: VizLevel.error, text: error);
+      }
+      final shown = _shown;
+      return shown == null
+          ? (level: VizLevel.waiting, text: 'Nothing received by then')
+          : (
+              level: VizLevel.ok,
+              text: 'Received ${_ago(time.difference(shown.at))} by then',
+            );
+    }
     if (scene?.paused ?? false) {
       return (level: VizLevel.waiting, text: 'Paused');
     }
@@ -385,7 +538,7 @@ abstract class VizDisplay {
               ? 'Received ${_ago(age)}'
               : '${hz.toStringAsFixed(hz < 10 ? 1 : 0)} Hz'
                   '${stats.isThrottled ? ' (rate-limited)' : ''}, '
-                  '${_bandwidth(stats.bytesPerSecond)}',
+                  '${_bandwidth(stats.bytesPerSecond)} uncompressed',
         );
       }
     }

@@ -27,6 +27,7 @@ export 'src/introspection/introspection.dart'
         TopicDiagnosis,
         TopicHealth,
         TopicInfo;
+export 'src/link_monitor.dart' show LinkHealth, LinkMonitor;
 export 'src/messages/action.dart'
     show ActionCodec, ActionFailedException, ActionRegistry, GoalStatus;
 export 'src/messages/conversions.dart' show Field;

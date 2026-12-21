@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.6.0 (unreleased)
+
+Requires `ros2_client` 0.6.0.
+
+**New: rewind in the 3D view.** `RosVizView` has a timeline over the last 30
+seconds, and one tap back to live. Displays and tf go back together, and new
+messages go on being recorded meanwhile; a banner says how old the picture
+is, and it holds for as long as you look at it. `VizScene(history:,
+maxHistoryBytes:)` set how far back and how much memory; when memory is what
+limits it, the timeline says so. A latched map is kept however old it is.
+From code: `rewindTo`, `goLive`, `viewTime`.
+
+* **Custom displays rewind too**, by getting their old messages in
+  `onMessage` again. Draw with `resolve` or `VizScene.poseOf`, not with
+  `scene.tf`, which knows only the present; use `messageTime` instead of
+  `DateTime.now()`; and override `memory` and `onForgotten` if older messages
+  still shape what you draw. `clear` now drops only what is drawn; `forget`
+  drops the recorded messages too.
+* **`RosLinkStatus`**: the measured round trip, "1.2 s late" on a link that
+  trails the robot, "no answer" on one that is open and dead.
+* **`RosLivePlot`** and `RosTimeSeries`: a moving plot of the last 30 seconds,
+  for the numbers `RosMessageView.onNumberTap` reports.
+* **`RosParametersView`**: a node's parameters, read-only, with a filter.
+* **`RosConnection(pauseWhenHidden: true)`** stops receiving while the app is
+  hidden and resumes when it is back. `keepWhenHidden` exempts topics, for
+  alerts; `hiddenGrace` (5 s) ignores a brief switch away.
+* **Costmaps stay current when Nav2 sends only changes**: the map display
+  applies `<topic>_updates`. It then takes every whole grid too, whatever the
+  display's rate limit, since patches count from the newest one.
+* **`RosStatusColors` is a `ThemeExtension`**, so an app can set its own.
+* The 3D view's chips and buttons take their shape from the theme's
+  `chipTheme` and `iconButtonTheme`.
+
+**Changed, and visible:**
+
+* Point clouds leave out points at exactly (0, 0, 0), which some lidars pad
+  every message with. An option of the display turns them back on.
+* Data rates say "uncompressed": with WebSocket compression the link carries
+  less than shown.
+* Colouring a cloud by intensity works when some of its points are invalid.
+* Giving `RosVizView` a different scene now switches to it.
+
 ## 0.5.0
 
 Requires `ros2_client` 0.5.0.

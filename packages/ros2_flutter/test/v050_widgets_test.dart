@@ -20,6 +20,7 @@ void answerRosapi(
     final values = switch (call['service']) {
       '/rosapi/publishers' => {'publishers': publishers[topic] ?? <String>[]},
       '/rosapi/topic_type' => {'type': types[topic] ?? ''},
+      '/rosapi/get_ros_version' => {'version': 2, 'distro': 'jazzy'},
       '/rosapi/topics' => {
           'topics': types.keys.toList(),
           'types': types.values.toList(),
@@ -120,6 +121,8 @@ void main() {
         },
         types: {'/plan': 'nav_msgs/msg/Path'},
       );
+      await tester.pump();
+      answerRosapi(transport); // Silent, so asked for the distro too.
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
       expect(find.textContaining('/planner_server publishes /plan'), findsOne);

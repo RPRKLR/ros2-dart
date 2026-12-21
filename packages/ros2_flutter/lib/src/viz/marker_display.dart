@@ -44,10 +44,10 @@ class VizMarker {
 }
 
 class _Shown {
-  _Shown(this.marker)
+  _Shown(this.marker, DateTime arrived)
       : expires = marker.lifetime.sec == 0 && marker.lifetime.nanosec == 0
             ? null
-            : DateTime.now().add(
+            : arrived.add(
                 Duration(
                   seconds: marker.lifetime.sec,
                   microseconds: marker.lifetime.nanosec ~/ 1000,
@@ -64,25 +64,45 @@ class MarkerDisplay extends VizDisplay {
 
   final _markers = <(String, int), _Shown>{};
 
+  /// A marker stands until deleted.
+  @override
+  Duration get memory => const Duration(days: 1);
+
+  /// Those standing from before the recorded history.
+  final _base = <(String, int), _Shown>{};
+
   @override
   void clear() {
     super.clear();
-    _markers.clear();
+    _markers
+      ..clear()
+      ..addAll(_base);
   }
 
   @override
-  void onMessage(Map<String, Object?> json) {
+  void forget() {
+    _base.clear();
+    super.forget();
+  }
+
+  @override
+  void onForgotten(Map<String, Object?> json) => _apply(json, _base);
+
+  @override
+  void onMessage(Map<String, Object?> json) => _apply(json, _markers);
+
+  void _apply(Map<String, Object?> json, Map<(String, int), _Shown> into) {
     final markers = type.endsWith('MarkerArray')
         ? Field.asList(json['markers'], VizMarker.fromJson)
         : [VizMarker.fromJson(json)];
     for (final m in markers) {
       switch (m.action) {
         case VizMarker.deleteAll:
-          _markers.clear();
+          into.clear();
         case VizMarker.delete:
-          _markers.remove((m.ns, m.id));
+          into.remove((m.ns, m.id));
         default:
-          _markers[(m.ns, m.id)] = _Shown(m);
+          into[(m.ns, m.id)] = _Shown(m, messageTime);
       }
     }
   }
@@ -104,10 +124,15 @@ class MarkerDisplay extends VizDisplay {
 
   @override
   void draw(SceneCanvas canvas, VizScene scene) {
-    final now = DateTime.now();
-    _markers.removeWhere((_, s) => s.expires?.isBefore(now) ?? false);
+    final now = scene.viewTime ?? scene.clock();
+    // Kept while looking back could show them again.
+    final gone = scene.clock().subtract(scene.history);
+    for (final markers in [_markers, _base]) {
+      markers.removeWhere((_, s) => s.expires?.isBefore(gone) ?? false);
+    }
     String? error;
     for (final s in _markers.values) {
+      if (s.expires?.isBefore(now) ?? false) continue;
       final frame = resolve(scene, s.marker.header.frameId);
       if (frame == null) {
         error = transformError;

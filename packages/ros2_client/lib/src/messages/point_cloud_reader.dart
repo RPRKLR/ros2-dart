@@ -136,7 +136,12 @@ final class PointCloudReader {
   /// Points with a non-finite coordinate are skipped, because a cloud that is
   /// not `is_dense` uses NaN to mean "no return" and plotting those puts
   /// garbage at the origin.
-  Float32List xyz({int stride = 1}) {
+  ///
+  /// [skipZero] also skips points at exactly (0, 0, 0): some lidars pad every
+  /// message to a fixed size with them, and they are the sensor itself, not a
+  /// return. [kept], if given, receives the index of each point returned, to
+  /// read another field in step with the positions.
+  Float32List xyz({int stride = 1, bool skipZero = false, List<int>? kept}) {
     if (stride < 1) {
       throw ArgumentError.value(stride, 'stride', 'must be at least 1');
     }
@@ -153,6 +158,8 @@ final class PointCloudReader {
       final py = _coordinate(y, base);
       final pz = _coordinate(z, base);
       if (!px.isFinite || !py.isFinite || !pz.isFinite) continue;
+      if (skipZero && px == 0 && py == 0 && pz == 0) continue;
+      kept?.add(i);
       out[n++] = px;
       out[n++] = py;
       out[n++] = pz;

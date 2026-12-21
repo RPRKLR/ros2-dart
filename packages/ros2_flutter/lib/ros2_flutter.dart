@@ -34,6 +34,8 @@ export 'src/widgets/diagnostics_panel.dart'
 export 'src/widgets/laser_scan_view.dart' show RosLaserScanView;
 export 'src/widgets/common.dart'
     show RosEmptyMessage, RosStatusColors, rosTabularFigures;
+export 'src/widgets/link_status.dart' show RosLinkStatus;
+export 'src/widgets/live_plot.dart' show RosLivePlot, RosTimeSeries;
 export 'src/widgets/log_view.dart' show RosLogLine, RosLogStore, RosLogView;
 export 'src/widgets/map_view.dart' show RosMapView;
 export 'src/widgets/message_view.dart'
@@ -44,6 +46,7 @@ export 'src/widgets/message_view.dart'
         messageRows,
         pathLabel,
         valueAt;
+export 'src/widgets/parameters_view.dart' show RosParametersView;
 export 'src/widgets/teleop_joystick.dart' show TeleopJoystick, TeleopPad;
 export 'src/widgets/tf_tree_view.dart' show RosTfTreeView;
 export 'src/widgets/topic_picker.dart' show RosTopicPicker, showRosTopicPicker;

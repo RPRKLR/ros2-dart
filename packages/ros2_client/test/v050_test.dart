@@ -300,6 +300,19 @@ void main() {
         }));
       }
       bridge.sent.clear();
+      // A silent topic is followed by a look at the bridge's distro.
+      await Future<void>.delayed(Duration.zero);
+      final distro = bridge.lastOf('call_service');
+      if (distro != null) {
+        bridge.emit(jsonEncode({
+          'op': 'service_response',
+          'id': distro['id'],
+          'service': distro['service'],
+          'result': true,
+          'values': {'version': 2, 'distro': 'jazzy'},
+        }));
+        bridge.sent.clear();
+      }
       return result;
     }
 

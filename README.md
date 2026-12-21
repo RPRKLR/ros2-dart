@@ -21,7 +21,7 @@ Lyrical.
 </p>
 
 **[Installation](doc/installation.md) · [Tutorial](doc/tutorial.md) ·
-[Reverse proxy](doc/reverse_proxy.md) · [Roadmap](docs/ROADMAP.md)**
+[Reverse proxy](doc/reverse_proxy.md) · [Fast bridge](doc/fast_bridge.md) · [Roadmap](docs/ROADMAP.md)**
 
 Repo: <https://github.com/RPRKLR/ros2-dart>
 
@@ -53,8 +53,8 @@ flutter run
 ## Tests
 
 ```bash
-cd packages/ros2_client           && dart test     # 352 tests, incl. 8 end-to-end
-cd packages/ros2_flutter          && flutter test  # 96 widget tests
+cd packages/ros2_client           && dart test     # 368 tests, incl. 8 end-to-end
+cd packages/ros2_flutter          && flutter test  # 120 widget tests
 cd packages/ros2_flutter/example  && flutter test  # 9 tests of the example app
 cd packages/ros2_msgs_common      && dart test     # 29 registration and distro tests
 ```
@@ -66,5 +66,5 @@ protocol, so they need no ROS install. They skip themselves if `python3` or
 A fake bridge agrees with whatever the client sends, and every serious bug
 this project has had passed against one. So the `example/real_*_check.dart`
 programs, and a browser test, run against a real `rosbridge_suite` with the
-ROS fixtures in `packages/ros2_client/tool/robot_fixtures/`; for 0.5.0,
+ROS fixtures in `packages/ros2_client/tool/robot_fixtures/`; for 0.6.0,
 rosbridge 2.7.1 on Jazzy and 4.2.1 on Lyrical. See each package's README.

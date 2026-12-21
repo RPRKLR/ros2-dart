@@ -18,7 +18,29 @@ Nothing published offers typed messages, ROS 2 actions, QoS control, or
 resilience. That is the opening this project targets — the gap is real and
 nobody currently holds it.
 
-## Next release: 0.5.0
+## Next release: 0.6.0
+
+**Theme: trust what you see.** An app could say "connected" while showing the
+robot where it was seconds ago, and a moment once passed was gone. Client
+features checked on rosbridge 2.7.1 (Jazzy) and 4.2.1 (Lyrical), rewind on a
+recorded robot.
+
+- [x] **Rewind in the 3D view**: the last 30 s of every display and of tf,
+      bounded in memory, with a timeline.
+- [x] **Link health**: `LinkMonitor`, `RosLinkStatus`.
+- [x] **A fast bridge script**, `tool/fast_rosbridge.py`: on an 8 Mbit/s link
+      the robot's position stays 0.25 s old where stock rosbridge is 14 s
+      behind after 20 s. Worth offering to `rosbridge_suite`.
+- [x] `RosLivePlot`, `RosParametersView`, `nodeParameters`.
+- [x] `pauseWhenHidden`; costmap patches; filler points left out; rates
+      labelled uncompressed; look from the theme; version mismatch named as
+      a cause of silence; latched history documented, with `subscribedAt`.
+
+Later: finding bridges on the network, once there is a standard way to agree
+on (mDNS), and robot models from `/robot_description`, which need meshes and
+depth sorting.
+
+## 0.5.0
 
 **Theme: what a debugging app needs.** Drawn from building a read-only,
 RViz-like debugger on 0.4.0: every item is something it had to work around.

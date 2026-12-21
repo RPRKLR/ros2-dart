@@ -1,6 +1,6 @@
 name: ros2_flutter
 description: Flutter widgets for ROS 2 with an RViz-like 3D view, map with goal picking, camera, lidar, teleop, diagnostics, topic echo, tf tree and logs, built on ros2_client.
-version: 0.5.0
+version: 0.6.0
 repository: https://github.com/RPRKLR/ros2-dart
 issue_tracker: https://github.com/RPRKLR/ros2-dart/issues
 
@@ -30,7 +30,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  ros2_client: ^0.5.0
+  ros2_client: ^0.6.0
 
 dev_dependencies:
   flutter_test:

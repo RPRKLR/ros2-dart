@@ -11,8 +11,8 @@ core types it already bundles — `Twist`, `Pose`, `PoseStamped`, `LaserScan`,
 
 ```yaml
 dependencies:
-  ros2_client: ^0.5.0
-  ros2_msgs_common: ^0.5.0
+  ros2_client: ^0.6.0
+  ros2_msgs_common: ^0.6.0
 ```
 
 ```dart

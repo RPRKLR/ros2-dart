@@ -25,6 +25,9 @@ import 'scene_canvas.dart';
 /// Drawn on a `Canvas` with no depth buffer: what is drawn later is on top,
 /// which in a debugger keeps a path or a robot from hiding inside a cloud.
 /// Marker meshes are not drawn, and spheres and cylinders are drawn as boxes.
+///
+/// Its chips and buttons take their shape from the theme's `chipTheme` and
+/// `iconButtonTheme`, and are rounded when those set none.
 class RosVizView extends StatefulWidget {
   const RosVizView({
     required this.scene,
@@ -65,12 +68,31 @@ class _RosVizViewState extends State<RosVizView> {
   @override
   void initState() {
     super.initState();
-    _scene.active = true;
+    _scene
+      ..active = true
+      ..addListener(_sceneChanged);
   }
 
   @override
+  void didUpdateWidget(RosVizView old) {
+    super.didUpdateWidget(old);
+    if (identical(old.scene, _scene)) return;
+    old.scene
+      ..removeListener(_sceneChanged)
+      ..active = false;
+    _scene
+      ..active = true
+      ..addListener(_sceneChanged);
+  }
+
+  /// The pause button follows the scene, which "Live" also resumes.
+  void _sceneChanged() => setState(() {});
+
+  @override
   void dispose() {
-    _scene.active = false;
+    _scene
+      ..removeListener(_sceneChanged)
+      ..active = false;
     _measured.dispose();
     super.dispose();
   }
@@ -197,7 +219,7 @@ class _RosVizViewState extends State<RosVizView> {
                 icon: _scene.paused ? Icons.play_arrow : Icons.pause,
                 tooltip: _scene.paused ? 'Resume' : 'Pause',
                 selected: _scene.paused,
-                onPressed: () => setState(() => _scene.paused = !_scene.paused),
+                onPressed: () => _scene.paused = !_scene.paused,
               ),
               _ToolButton(
                 icon: Icons.my_location,
@@ -236,10 +258,17 @@ class _RosVizViewState extends State<RosVizView> {
               children: _gapped(widget.overlays),
             ),
           ),
+        if (_scene.history > Duration.zero)
+          Positioned(
+            left: 12,
+            right: 12,
+            bottom: 12,
+            child: _Timeline(scene: _scene),
+          ),
         if (_measuring)
           Positioned(
             left: 12,
-            bottom: 12,
+            bottom: 72,
             child: ValueListenableBuilder(
               valueListenable: _measured,
               builder: (context, points, _) => _Chip(switch (points) {
@@ -292,7 +321,7 @@ class _ScenePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     canvas.drawRect(Offset.zero & size, Paint()..color = background);
     if (scene.follow) {
-      final base = scene.tf.buffer.lookup(scene.fixedFrame, scene.baseFrame);
+      final base = scene.tryPoseOf(scene.baseFrame);
       if (base != null) {
         scene.camera
           ..focusX = base.translation.x
@@ -350,6 +379,16 @@ class _FrameBanner extends StatelessWidget {
           final frame = scene.fixedFrame;
           // Waiting for tf at all is not a missing frame, and no warning.
           final missing = known.isNotEmpty && !known.contains(frame);
+          if (scene.viewTime case final time?) {
+            final ago = scene.clock().difference(time).inSeconds;
+            return Align(
+              alignment: Alignment.topLeft,
+              child: _Chip(
+                'The past: $ago s ago',
+                color: RosStatusColors.of(context).warn,
+              ),
+            );
+          }
           if (scene.paused) {
             return const Align(
               alignment: Alignment.topLeft,
@@ -371,6 +410,63 @@ class _FrameBanner extends StatelessWidget {
       );
 }
 
+/// Scrubs through the scene's history, and back to the present.
+class _Timeline extends StatelessWidget {
+  const _Timeline({required this.scene});
+  final VizScene scene;
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder(
+        stream: Stream<void>.periodic(const Duration(milliseconds: 500)),
+        builder: (context, _) => ListenableBuilder(
+          listenable: scene,
+          builder: (context, _) {
+            final start = scene.historyStart, end = scene.historyEnd;
+            if (start == null || end == null) return const SizedBox();
+            final length = end.difference(start).inMilliseconds / 1000;
+            if (length < 1) return const SizedBox();
+            final time = scene.viewTime;
+            final at = time == null
+                ? length
+                : (time.difference(start).inMilliseconds / 1000)
+                    .clamp(0.0, length);
+            return Row(
+              children: [
+                _Chip('−${length.round()} s'),
+                Expanded(
+                  child: Slider(
+                    max: length,
+                    value: at,
+                    semanticFormatterCallback: (v) =>
+                        '${(length - v).round()} seconds ago',
+                    onChanged: (v) => scene.rewindTo(
+                      // The right end is the present, which has moved on
+                      // since this was built.
+                      v >= length
+                          ? null
+                          : start
+                              .add(Duration(milliseconds: (v * 1000).round())),
+                    ),
+                  ),
+                ),
+                if (scene.historyCutShort)
+                  const Tooltip(
+                    message: 'Shorter than usual: this data fills the memory '
+                        'set aside for it',
+                    child: Icon(Icons.info_outline, size: 18),
+                  ),
+                FilledButton(
+                  onPressed:
+                      time == null && !scene.paused ? null : scene.goLive,
+                  child: const Text('Live'),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+}
+
 class _Chip extends StatelessWidget {
   const _Chip(this.text, {this.color});
   final String text;
@@ -380,9 +476,10 @@ class _Chip extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: scheme.surface.withValues(alpha: 0.85),
-        borderRadius: BorderRadius.circular(8),
+        shape: ChipTheme.of(context).shape ??
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -420,7 +517,10 @@ class _ToolButton extends StatelessWidget {
       onPressed: onPressed,
       style: IconButton.styleFrom(
         fixedSize: const Size(48, 48),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        // Null leaves it to the theme.
+        shape: IconButtonTheme.of(context).style?.shape != null
+            ? null
+            : RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         backgroundColor:
             selected ? scheme.primary : scheme.surface.withValues(alpha: 0.85),
         foregroundColor: selected ? scheme.onPrimary : scheme.onSurface,
