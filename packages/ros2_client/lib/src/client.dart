@@ -1110,6 +1110,9 @@ final class Ros2Client {
   /// The topics to keep while subscriptions are held, or `null` when none are.
   Set<String>? _heldExcept;
 
+  /// Whether [holdSubscriptions] is in force.
+  bool get isHoldingSubscriptions => _heldExcept != null;
+
   /// The client's own idle probe is never held: without its echo a healthy
   /// link would look dead.
   bool _isHeld(String topic) =>

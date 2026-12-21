@@ -208,20 +208,47 @@ abstract class PointsDisplay extends VizDisplay {
   Duration get memory => Duration(milliseconds: (decay.value * 1000).round());
 
   void push(PointSet cloud) {
-    _clouds.add(cloud);
+    final clouds = _forgetting ? _base : _clouds;
+    clouds.add(cloud);
     final oldest = cloud.arrived.subtract(memory);
-    _clouds.removeWhere((c) => c != cloud && c.arrived.isBefore(oldest));
-    if (decay.value == 0) _clouds.removeRange(0, _clouds.length - 1);
-    var total = _clouds.fold(0, (sum, c) => sum + c.xyz.length ~/ 3);
-    while (total > _maxPoints && _clouds.length > 1) {
-      total -= _clouds.removeAt(0).xyz.length ~/ 3;
+    clouds.removeWhere((c) => c != cloud && c.arrived.isBefore(oldest));
+    if (decay.value == 0) clouds.removeRange(0, clouds.length - 1);
+    var total = clouds.fold(0, (sum, c) => sum + c.xyz.length ~/ 3);
+    while (total > _maxPoints && clouds.length > 1) {
+      total -= clouds.removeAt(0).xyz.length ~/ 3;
+    }
+  }
+
+  /// Still lingering, from before the recorded history.
+  final _base = <PointSet>[];
+  bool _forgetting = false;
+
+  @override
+  void onForgotten(Map<String, Object?> json) {
+    _forgetting = true;
+    try {
+      onMessage(json);
+      // Placed now, while tf still reaches back that far.
+      if (scene case final scene?) _base.last.poseIn(scene);
+    } on TfException {
+      // Placed when drawn, as any cloud whose moment tf does not know.
+    } finally {
+      _forgetting = false;
     }
   }
 
   @override
   void clear() {
     super.clear();
-    _clouds.clear();
+    _clouds
+      ..clear()
+      ..addAll(_base);
+  }
+
+  @override
+  void forget() {
+    _base.clear();
+    super.forget();
   }
 
   void drawCloud(SceneCanvas canvas, RosTransform pose, PointSet cloud);
@@ -401,6 +428,13 @@ class MapDisplay extends VizDisplay {
   Map<String, Object?>? _whole;
   StreamSubscription<JsonMessage>? _updates;
 
+  /// Whether patches arrive. Every whole grid then matters, because the next
+  /// patch may count from the new one's corner, so none may be throttled away.
+  bool _patches = false;
+
+  @override
+  double get bridgeRate => _patches ? 0 : maxRate;
+
   /// Also takes the patches Nav2 publishes beside a costmap it does not send
   /// whole. Neither throttled nor dropped: each one matters.
   @override
@@ -411,6 +445,15 @@ class MapDisplay extends VizDisplay {
         .subscribeJson('${topic}_updates',
             type: 'map_msgs/msg/OccupancyGridUpdate')
         .listen((message) {
+      if (!_patches) {
+        _patches = true;
+        if (maxRate > 0) {
+          // The grid held may already be the wrong one; start from a new one.
+          _whole = null;
+          super.detach();
+          super.attach(scene);
+        }
+      }
       final whole = _whole;
       final patched = whole == null ? null : patchGrid(whole, message.data);
       if (patched != null) receive(patched);
@@ -433,6 +476,7 @@ class MapDisplay extends VizDisplay {
   @override
   void forget() {
     _whole = null;
+    _patches = false;
     super.forget();
   }
 
@@ -517,6 +561,11 @@ Map<String, Object?>? patchGrid(
   Map<String, Object?> grid,
   Map<String, Object?> update,
 ) {
+  Duration stampOf(Map<String, Object?> message) =>
+      Field.asMessage(message['header'], Header.fromJson).stamp.sinceEpoch;
+  final stamp = stampOf(update);
+  // From before the grid, which already has it.
+  if (stamp > Duration.zero && stamp < stampOf(grid)) return null;
   final info = Field.asMessage(grid['info'], MapMetaData.fromJson);
   final cells = Field.asInt8List(grid['data']);
   final patch = Field.asInt8List(update['data']);
@@ -639,30 +688,56 @@ class PoseDisplay extends VizDisplay {
   Duration get memory =>
       trail.value > 0 ? const Duration(days: 1) : Duration.zero;
 
+  /// The trail from before the recorded history, and its frame.
+  final _baseTrail = <Point>[];
+  String _baseFrame = '';
+
   @override
   void clear() {
     super.clear();
     _pose = null;
-    _trail.clear();
+    _frame = _baseFrame;
+    _trail
+      ..clear()
+      ..addAll(_baseTrail);
+  }
+
+  @override
+  void forget() {
+    _baseTrail.clear();
+    _baseFrame = '';
+    super.forget();
+  }
+
+  @override
+  void onForgotten(Map<String, Object?> json) {
+    final (header, pose) = _decode(json);
+    if (header.frameId != _baseFrame) _baseTrail.clear();
+    _baseFrame = header.frameId;
+    _extend(_baseTrail, pose.position);
   }
 
   @override
   void onMessage(Map<String, Object?> json) {
-    final (header, pose) = switch (type) {
-      'nav_msgs/msg/Odometry' => _of(Odometry.fromJson(json)),
-      'geometry_msgs/msg/PoseWithCovarianceStamped' => _ofCovariance(json),
-      _ => _ofStamped(PoseStamped.fromJson(json)),
-    };
+    final (header, pose) = _decode(json);
     if (header.frameId != _frame) _trail.clear();
     _frame = header.frameId;
     _pose = pose;
-    const spacing = 0.05;
-    if (_trail.isEmpty || _trail.last.distanceTo(pose.position) > spacing) {
-      _trail.add(pose.position);
-    }
-    final keep = (trail.value / spacing).round();
-    if (_trail.length > keep) _trail.removeRange(0, _trail.length - keep);
+    _extend(_trail, pose.position);
   }
+
+  void _extend(List<Point> points, Point at) {
+    const spacing = 0.05;
+    if (points.isEmpty || points.last.distanceTo(at) > spacing) points.add(at);
+    final keep = (trail.value / spacing).round();
+    if (points.length > keep) points.removeRange(0, points.length - keep);
+  }
+
+  (Header, Pose) _decode(Map<String, Object?> json) => switch (type) {
+        'nav_msgs/msg/Odometry' => _of(Odometry.fromJson(json)),
+        'geometry_msgs/msg/PoseWithCovarianceStamped' => _ofCovariance(json),
+        _ => _ofStamped(PoseStamped.fromJson(json)),
+      };
 
   static (Header, Pose) _of(Odometry m) => (m.header, m.pose);
   static (Header, Pose) _ofStamped(PoseStamped m) => (m.header, m.pose);

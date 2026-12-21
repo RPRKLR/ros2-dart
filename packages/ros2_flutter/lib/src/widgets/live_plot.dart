@@ -174,6 +174,8 @@ class _RosLivePlotState extends State<RosLivePlot> {
               onHorizontalDragEnd: (_) => setState(() => _probe = null),
               onTapDown: (d) => _probeAt(d.localPosition, constraints.maxWidth),
               onTapUp: (_) => setState(() => _probe = null),
+              onTapCancel: () => setState(() => _probe = null),
+              onHorizontalDragCancel: () => setState(() => _probe = null),
               child: CustomPaint(
                 size: Size(constraints.maxWidth, widget.height),
                 painter: _PlotPainter(
@@ -334,10 +336,14 @@ class _PlotPainter extends CustomPainter {
     return 10 * magnitude;
   }
 
+  /// [v] with as many decimals as [resolution] has, up to four.
   static String _format(double v, double resolution) {
-    final digits = resolution >= 1
-        ? 0
-        : math.min(4, (-math.log(resolution) / math.ln10).ceil());
+    var digits = 0;
+    for (var r = resolution;
+        digits < 4 && (r - r.roundToDouble()).abs() > 1e-6 * r;
+        r *= 10) {
+      digits++;
+    }
     return v.toStringAsFixed(digits);
   }
 

@@ -190,6 +190,28 @@ void main() {
       expect(link.health, LinkHealth.stuck);
     });
 
+    test('a refusal is an answer: the link is not stuck', () async {
+      await connect();
+      final link = LinkMonitor(ros, every: const Duration(milliseconds: 5));
+      addTearDown(link.dispose);
+      await settle();
+      answer('/rosapi/get_time', const {});
+      while (bridge.opsOf('call_service').isEmpty) {
+        await settle(1);
+      }
+      final call = bridge.lastOf('call_service')!;
+      bridge.emit(jsonEncode({
+        'op': 'service_response',
+        'id': call['id'],
+        'service': call['service'],
+        'result': false,
+        'values': 'Service does not exist',
+      }));
+      await settle();
+      expect(link.health, LinkHealth.good);
+      expect(link.delay, isNull);
+    });
+
     test('does not stop the idle probe finding a dead link', () async {
       await connect(idleProbe: const Duration(milliseconds: 40));
       final link = LinkMonitor(
@@ -209,8 +231,16 @@ void main() {
       final result = ros.nodeParameters('/controller');
       answer('/controller/list_parameters', {
         'result': {
-          'names': ['use_sim_time', 'gains', 'rate', 'unset'],
+          'names': ['use_sim_time', 'gains', 'rate', 'unset', 'blob'],
         },
+      });
+      await settle();
+      expect(bridge.lastOf('call_service')!['args'], {
+        'names': ['blob', 'gains', 'rate', 'unset', 'use_sim_time'],
+      });
+      // uint8[], so base64. A byte array asked for would silence the rest.
+      answer('/controller/get_parameter_types', {
+        'types': base64Encode([5, 8, 3, 0, 1]),
       });
       await settle();
       expect(bridge.lastOf('call_service')!['args'], {
@@ -244,6 +274,16 @@ void main() {
         },
       });
       await settle();
+      // Refused, as by a bridge that allows only the other two.
+      final types = bridge.lastOf('call_service')!;
+      bridge.emit(jsonEncode({
+        'op': 'service_response',
+        'id': types['id'],
+        'service': types['service'],
+        'result': false,
+        'values': 'refused',
+      }));
+      await settle();
       final failed = expectLater(result, throwsA(isA<ServiceCallException>()));
       // What rclcpp sends when any one name is undeclared.
       answer('/n/get_parameters', {'values': <Object?>[]});
@@ -275,6 +315,18 @@ void main() {
     expect(d.explanation, contains('another ROS version'));
     expect(d.explanation, contains('(lyrical)'));
     await sub.cancel();
+  });
+
+  test('a diagnosis stands without the distro', () async {
+    await connect();
+    final result =
+        ros.diagnoseTopic('/t', timeout: const Duration(milliseconds: 40));
+    await settle();
+    answer('/rosapi/publishers', {
+      'publishers': ['/nav']
+    });
+    answer('/rosapi/topic_type', {'type': 'a/msg/B'});
+    expect((await result).health, TopicHealth.silent);
   });
 
   test('holdLast answers as of a moment, never from after it', () {

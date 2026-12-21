@@ -128,6 +128,22 @@ class _RosConnectionState extends State<RosConnection>
   /// Running from the app being hidden until its subscriptions are held.
   Timer? _hiding;
 
+  /// Whether they are held by this widget, not by the app for its own reasons.
+  bool _holding = false;
+
+  void _hold() {
+    if (_client.isHoldingSubscriptions) return;
+    _holding = true;
+    _client.holdSubscriptions(except: widget.keepWhenHidden);
+  }
+
+  void _release() {
+    _hiding?.cancel();
+    _hiding = null;
+    if (_holding) _client.releaseSubscriptions();
+    _holding = false;
+  }
+
   /// Built lazily so apps that never touch TF never subscribe to `/tf`.
   TfListener _sharedTf() {
     var tf = _tf;
@@ -170,7 +186,8 @@ class _RosConnectionState extends State<RosConnection>
   void didUpdateWidget(RosConnection oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.uri != widget.uri || oldWidget.client != widget.client) {
-      final old = _client..releaseSubscriptions();
+      _release();
+      final old = _client;
       _disposeTf();
       _client = _build();
       _connect();
@@ -190,12 +207,9 @@ class _RosConnectionState extends State<RosConnection>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _hiding?.cancel();
-      _hiding = null;
-      _client.releaseSubscriptions();
+      _release();
     } else if (state != AppLifecycleState.inactive && widget.pauseWhenHidden) {
-      _hiding ??= Timer(widget.hiddenGrace,
-          () => _client.holdSubscriptions(except: widget.keepWhenHidden));
+      _hiding ??= Timer(widget.hiddenGrace, _hold);
     }
     if (!widget.reconnectOnResume) return;
     if (state == AppLifecycleState.resumed && !_client.isConnected) {
@@ -206,8 +220,7 @@ class _RosConnectionState extends State<RosConnection>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _hiding?.cancel();
-    _client.releaseSubscriptions(); // The client may outlive this widget.
+    _release(); // The client may outlive this widget.
     _disposeTf();
     if (widget.client == null || widget.closeClientOnDispose) {
       _client.close();

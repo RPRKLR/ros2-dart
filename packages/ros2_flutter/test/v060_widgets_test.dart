@@ -130,6 +130,15 @@ void main() {
     expect(ops('subscribe'), ['/cloud']);
   });
 
+  testWidgets("the app's own hold survives a resume", (tester) async {
+    await pump(tester, const SizedBox());
+    client.holdSubscriptions();
+    for (final s in [AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+      tester.binding.handleAppLifecycleStateChanged(s);
+    }
+    expect(client.isHoldingSubscriptions, isTrue);
+  });
+
   testWidgets('the link label shows the round trip, then silence',
       (tester) async {
     await pump(tester, const RosLinkStatus());
@@ -153,23 +162,48 @@ void main() {
       (tester) async {
     await pump(tester, const RosParametersView(node: '/planner'));
     await tester.pump();
-    answer('/planner/list_parameters', {
-      'result': {
-        'names': ['tolerance', 'plugin'],
-      },
-    });
-    await tester.pump();
-    await tester.pump();
-    answer('/planner/get_parameters', {
-      'values': [
-        {'type': 4, 'string_value': 'NavFn'},
-        {'type': 3, 'double_value': 0.5},
-      ],
-    });
-    await tester.pump();
-    await tester.pump();
+    Future<void> answerAll() async {
+      for (final (service, values) in [
+        (
+          'list_parameters',
+          {
+            'result': {
+              'names': ['tolerance', 'plugin'],
+            },
+          }
+        ),
+        (
+          'get_parameter_types',
+          {
+            'types': [4, 3],
+          }
+        ),
+        (
+          'get_parameters',
+          {
+            'values': [
+              {'type': 4, 'string_value': 'NavFn'},
+              {'type': 3, 'double_value': 0.5},
+            ],
+          }
+        ),
+      ]) {
+        answer('/planner/$service', values);
+        await tester.pump();
+        await tester.pump();
+      }
+    }
+
+    await answerAll();
     expect(find.text('NavFn'), findsOneWidget);
     expect(find.text('0.5'), findsOneWidget);
+    transport.sent.clear();
+    await tester.tap(find.byTooltip('Read again'));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    await answerAll();
+    expect(find.text('NavFn'), findsOneWidget);
     await tester.enterText(find.byType(TextField), 'navfn');
     await tester.pump();
     expect(find.text('plugin'), findsOneWidget);
@@ -219,6 +253,19 @@ void main() {
     expect(scene.viewTime, isNotNull);
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.textContaining('The past: '), findsOneWidget);
+
+    // Dragged to its right end, the timeline is live again too.
+    now = now.add(const Duration(milliseconds: 300));
+    transport.publish('/plan', {'poses': <Object?>[]});
+    await tester.pump();
+    tester
+        .widget<Slider>(find.byType(Slider))
+        .onChanged!(tester.widget<Slider>(find.byType(Slider)).max);
+    expect(scene.viewTime, isNull);
+    await tester.pump();
+    await tester.tapAt(tester.getCenter(find.byType(Slider)));
+    await tester.pump();
+    expect(scene.viewTime, isNotNull);
 
     await tester.tap(find.text('Live'));
     await tester.pump(const Duration(milliseconds: 500));

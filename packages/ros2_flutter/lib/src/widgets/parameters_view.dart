@@ -28,7 +28,9 @@ class _RosParametersViewState extends State<RosParametersView> {
   late Future<Map<String, Object?>> _parameters;
   var _filter = '';
 
-  void _read() => _parameters = _client!.nodeParameters(widget.node);
+  void _read() {
+    _parameters = _client!.nodeParameters(widget.node);
+  }
 
   @override
   void didChangeDependencies() {

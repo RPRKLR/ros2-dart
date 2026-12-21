@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'client.dart';
+import 'messages/service.dart' show ServiceCallException;
 import 'transport/transport.dart' show RosConnectionState;
 
 /// How well a connection is working, beyond whether its socket is open.
@@ -95,6 +96,10 @@ final class LinkMonitor {
       _delay = await _client.ping(timeout: timeout);
       _missed = false;
       _answers = true;
+    } on ServiceCallException {
+      // An answer all the same: the bridge is there, and rosapi is not.
+      _delay = null;
+      _missed = false;
     } on Object {
       _missed = _client.isConnected;
     } finally {

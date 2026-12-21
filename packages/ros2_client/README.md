@@ -740,7 +740,7 @@ await ros.setParam('/turtlesim:background_r', 255);
 final value = await ros.getParam('/turtlesim:background_r'); // 255
 ```
 
-All of one node's parameters, typed, in two calls to the node itself:
+All of one node's parameters, typed, asked of the node itself:
 
 ```dart
 final params = await ros.nodeParameters('/controller_server');

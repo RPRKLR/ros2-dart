@@ -27,6 +27,7 @@ import numpy as np
 from ament_index_python.packages import get_package_prefix
 from rosbridge_library import rosbridge_protocol
 from rosbridge_library.capabilities.subscribe import Subscribe
+from rosbridge_library.internal.subscribers import manager
 from rosbridge_server import RosbridgeWebSocket
 from sensor_msgs.msg import PointCloud2, PointField
 
@@ -36,10 +37,13 @@ LATEST_ONLY = frozenset((
     'PointCloud2', 'LaserScan', 'Image', 'CompressedImage', 'OccupancyGrid',
     'Path', 'Odometry', 'Imu', 'PoseStamped', 'PoseWithCovarianceStamped',
     'PoseArray', 'PolygonStamped', 'PointStamped', 'Twist', 'TwistStamped',
-    'JointState', 'BatteryState',
+    'BatteryState',
 ))
+# Not JointState: several drivers may share its topic, each with other joints.
 # Per topic. A third of a second of a busy /tf.
 KEEP_OTHERS = 50
+# Of a grid and the patches to it, all of which matter: as many as stock.
+KEEP_PATCHES = 1000
 
 _FIELD_SIZE = {1: 1, 2: 1, 3: 2, 4: 2, 5: 4, 6: 4, 7: 4, 8: 8}
 _sending = threading.local()
@@ -57,7 +61,7 @@ def pack_cloud(cloud):
         columns.extend(range(field.offset, field.offset + size))
         offset += size
     points = cloud.width * cloud.height
-    if (offset >= cloud.point_step or cloud.height != 1
+    if (points == 0 or offset >= cloud.point_step or cloud.height != 1
             or len(cloud.data) != points * cloud.point_step):
         return cloud
     data = np.frombuffer(cloud.data, np.uint8).reshape(points, -1)[:, columns]
@@ -69,6 +73,14 @@ def pack_cloud(cloud):
     return packed
 
 
+def _kind_of(topic, message):
+    """The message type's name, also when raw bytes are what is sent."""
+    if isinstance(message, bytes):
+        subscriber = manager._subscribers.get(topic)
+        return subscriber.msg_class.__name__ if subscriber else 'bytes'
+    return type(message).__name__
+
+
 class FastSubscribe(Subscribe):
     """Packs clouds, and queues all of a message as one item.
 
@@ -76,7 +88,7 @@ class FastSubscribe(Subscribe):
     """
 
     def publish(self, topic, message, fragment_size=None, compression='none'):
-        kind = type(message.message).__name__
+        kind = _kind_of(topic, message.message)
         if kind == 'PointCloud2' and not hasattr(message, 'packed'):
             message._message = pack_cloud(message.message)
             message.packed = True
@@ -111,14 +123,23 @@ class FreshQueue:
     def put(self, topic, kind, item):
         if topic is None:
             self._replies.append(item)
-        else:
-            queues = self._large if kind in LATEST_ONLY else self._small
-            queue = queues.get(topic)
-            if queue is None:
-                queue = queues[topic] = deque(
-                    maxlen=1 if kind in LATEST_ONLY else KEEP_OTHERS)
+        elif kind == 'OccupancyGridUpdate':
+            # A patch waits behind the grid it belongs to.
+            self._queue(self._large, topic.removesuffix('_updates'),
+                        KEEP_PATCHES).append(item)
+        elif kind in LATEST_ONLY:
+            queue = self._queue(self._large, topic, KEEP_PATCHES)
+            queue.clear()  # With any patches, which this one has in it.
             queue.append(item)
+        else:
+            self._queue(self._small, topic, KEEP_OTHERS).append(item)
         self._ready.set()
+
+    @staticmethod
+    def _queue(queues, topic, most):
+        if topic not in queues:
+            queues[topic] = deque(maxlen=most)
+        return queues[topic]
 
     async def get(self):
         while True:

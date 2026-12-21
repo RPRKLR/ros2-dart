@@ -1,6 +1,7 @@
 // Looking back in the 3D view, costmap patches and filler points.
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ros2_flutter/ros2_flutter.dart';
@@ -174,6 +175,76 @@ void main() {
     expect(scene.historyCutShort, isFalse);
   });
 
+  group('markers', () {
+    Map<String, Object?> marker(int id, {int lifetime = 0}) => {
+          'header': {'frame_id': 'map'},
+          'id': id,
+          'type': VizMarker.meshResource, // Counted in the status.
+          'lifetime': {'sec': lifetime, 'nanosec': 0},
+        };
+    String count(MarkerDisplay d) =>
+        RegExp(r'^\d+').stringMatch(d.status.text)!;
+
+    test('sent once long ago survive looking back', () async {
+      final d = MarkerDisplay()
+        ..topic = '/m'
+        ..type = 'visualization_msgs/msg/Marker';
+      final scene = sceneOf([d]);
+      await send(0, '/m', marker(1));
+      for (var i = 1; i <= 60; i++) {
+        await send(i, '/m', marker(2));
+      }
+      expect(count(d), '2');
+      scene
+        ..rewindTo(at(50))
+        ..goLive();
+      expect(count(d), '2');
+      scene.changed(d, resubscribe: true);
+      await send(61, '/m', marker(3));
+      expect(count(d), '1');
+    });
+
+    test('that expired show again at the time they stood', () async {
+      final d = _Markers()
+        ..topic = '/m'
+        ..type = 'visualization_msgs/msg/Marker';
+      final other = _Probe('/a');
+      final scene = sceneOf([d, other])..chosenFrame = 'map';
+      await send(10, '/m', marker(1, lifetime: 1));
+      await send(15, '/a', {'n': 0});
+      expect(d.drawn(scene), 0);
+      scene.rewindTo(at(10.5));
+      expect(d.drawn(scene), 1);
+    });
+  });
+
+  test('a pose trail from before the history survives looking back', () async {
+    final d = _Trail()
+      ..topic = '/pose'
+      ..type = 'geometry_msgs/msg/PoseStamped'
+      ..trail.value = 100;
+    final scene = sceneOf([d]);
+    for (var i = 0; i <= 60; i++) {
+      await send(i, '/pose', {
+        'header': {'frame_id': 'map'},
+        'pose': {
+          'position': {'x': i, 'y': 0, 'z': 0},
+        },
+      });
+    }
+    scene
+      ..rewindTo(at(50))
+      ..goLive();
+    expect(d.drawn(scene), 61);
+  });
+
+  test('a tf cycle does not hang the scene', () async {
+    final scene = sceneOf([]);
+    await send(0, '/tf_static', tf('a', 'base_link', 0, 0));
+    await send(1, '/tf_static', tf('base_link', 'a', 0, 0));
+    expect(scene.tryPoseOf('nowhere'), isNull);
+  });
+
   test('stays within its memory, and says so', () async {
     final d = _Probe('/a');
     final scene = sceneOf([d], maxHistoryBytes: 10000);
@@ -210,6 +281,31 @@ void main() {
       expect(patchGrid(grid(), patch(0, 2, 1, 1, [1])), isNull);
       expect(patchGrid(grid(), patch(-1, 0, 1, 1, [1])), isNull);
       expect(patchGrid(grid(), patch(0, 0, 2, 2, [1])), isNull);
+    });
+
+    test('from before the grid are ignored', () {
+      Map<String, Object?> stamped(Map<String, Object?> m, int sec) => {
+            ...m,
+            'header': {
+              'stamp': {'sec': sec, 'nanosec': 0},
+            },
+          };
+      final old = stamped(patch(0, 0, 1, 1, [9]), 4);
+      expect(patchGrid(stamped(grid(), 5), old), isNull);
+      expect(patchGrid(stamped(grid(), 3), old), isNotNull);
+    });
+
+    test('lift the rate limit off the grid they count from', () async {
+      final map = MapDisplay()
+        ..topic = '/costmap'
+        ..type = 'nav_msgs/msg/OccupancyGrid'
+        ..maxRate = 1;
+      sceneOf([map]);
+      Object? limit() => transport.sent.lastWhere((f) =>
+          f['op'] == 'subscribe' && f['topic'] == '/costmap')['throttle_rate'];
+      expect(limit(), 1000);
+      await send(1, '/costmap_updates', patch(0, 0, 1, 1, [100]));
+      expect(limit(), isNull);
     });
 
     test('update the shown map, and rewind with it', () async {
@@ -274,6 +370,45 @@ void main() {
     expect(cloud.last!.xyz, [1, 0, 0, 2, 0, 0]);
     expect(cloud.last!.bins, [0, heightRamp.length - 1]);
   });
+}
+
+/// Counts what is drawn, without a canvas.
+int _circles(VizDisplay d, VizScene scene) {
+  final recorder = ui.PictureRecorder();
+  final canvas = _Counter(ui.Canvas(recorder), scene.camera);
+  d.draw(canvas, scene);
+  recorder.endRecording().dispose();
+  return canvas.count;
+}
+
+class _Counter extends SceneCanvas {
+  _Counter(ui.Canvas canvas, OrbitCamera camera)
+      : super(canvas, const ui.Size(400, 400), camera);
+  int count = 0;
+
+  @override
+  void polyline(p, xyz, color, {double width = 2, bool closed = false}) =>
+      count += xyz.length ~/ 3;
+
+  @override
+  void label(at, text,
+          {ui.Color color = const ui.Color(0xFFFFFFFF),
+          double fontSize = 11}) =>
+      count++;
+}
+
+class _Markers extends MarkerDisplay {
+  @override
+  void onMessage(Map<String, Object?> json) =>
+      super.onMessage({...json, 'type': VizMarker.textViewFacing});
+  int drawn(VizScene scene) => _circles(this, scene);
+}
+
+class _Trail extends PoseDisplay {
+  int drawn(VizScene scene) {
+    scene.chosenFrame = 'map';
+    return _circles(this, scene);
+  }
 }
 
 class _Cloud extends CloudDisplay {

@@ -12,8 +12,9 @@ Checked against rosbridge 2.7.1 (Jazzy) and 4.2.1 (Lyrical) with
 * **`holdSubscriptions` / `releaseSubscriptions`** stop the bridge sending
   topics, except those named, and bring them back, for an app nobody is
   looking at.
-* **`nodeParameters(node)`** reads all of a node's parameters, typed, in two
-  calls to the node itself.
+* **`nodeParameters(node)`** reads all of a node's parameters, typed, in three
+  calls to the node itself. Byte arrays are left out: rosbridge cannot send
+  one, and asked for it among others answers nothing.
 * **A read-only client may read parameters** from nodes: `list_parameters`,
   `get_parameters`, `describe_parameters` and `get_parameter_types`. Setting
   them is still refused.

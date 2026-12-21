@@ -209,9 +209,9 @@ extension Ros2Introspection on Ros2Client {
     String? distro;
     if (health == TopicHealth.silent) {
       try {
-        distro = await rosDistro();
-      } on ServiceCallException {
-        // Only a detail of the explanation.
+        distro = await rosDistro(timeout: timeout);
+      } on Exception {
+        // Unanswered or refused: only a detail of the explanation.
       }
     }
     return TopicDiagnosis(
@@ -386,8 +386,10 @@ extension Ros2Introspection on Ros2Client {
   }
 
   /// ROS distro reported by the robot, e.g. `humble`.
-  Future<String> rosDistro() async {
-    final res = await callServiceJson('/rosapi/get_ros_version', const {});
+  Future<String> rosDistro(
+      {Duration timeout = const Duration(seconds: 10)}) async {
+    final res = await callServiceJson('/rosapi/get_ros_version', const {},
+        timeout: timeout);
     return '${res['distro'] ?? ''}';
   }
 
@@ -462,13 +464,31 @@ extension Ros2Introspection on Ros2Client {
   /// `int`, `double`, `String`, a list of one of those, or `null` for one
   /// declared without a value.
   ///
-  /// Asks the node itself, in two calls, where [listParams] has `rosapi` ask
+  /// Asks the node itself, in three calls, where [listParams] has `rosapi` ask
   /// every node in the graph. Works on a read-only client.
+  ///
+  /// Byte arrays are left out: rosbridge (2.7.1 and 4.2.1) cannot send one, and
+  /// asked for it with others answers nothing at all.
   Future<Map<String, Object?>> nodeParameters(String node,
       {Duration timeout = const Duration(seconds: 10)}) async {
     final listed = await callServiceJson('$node/list_parameters', const {},
         type: 'rcl_interfaces/srv/ListParameters', timeout: timeout);
-    final names = _strings((listed['result'] as Map?)?['names'])..sort();
+    var names = _strings((listed['result'] as Map?)?['names'])..sort();
+    if (names.isEmpty) return const {};
+    try {
+      final res = await callServiceJson(
+          '$node/get_parameter_types', {'names': names},
+          type: 'rcl_interfaces/srv/GetParameterTypes', timeout: timeout);
+      final types = Field.asBytes(res['types']);
+      if (types.length == names.length) {
+        names = [
+          for (final (i, name) in names.indexed)
+            if (types[i] != _byteArray) name,
+        ];
+      }
+    } on ServiceCallException {
+      // A bridge that allows only the other two; there may be none to skip.
+    }
     if (names.isEmpty) return const {};
     final service = '$node/get_parameters';
     final got = await callServiceJson(service, {'names': names},
@@ -485,6 +505,9 @@ extension Ros2Introspection on Ros2Client {
     };
   }
 
+  /// `rcl_interfaces/ParameterType.PARAMETER_BYTE_ARRAY`.
+  static const _byteArray = 5;
+
   /// The one field of an `rcl_interfaces/ParameterValue` its `type` names.
   static Object? _parameterValue(Map<String, Object?> value) =>
       switch (Field.intAt(value, 'type')) {
@@ -492,7 +515,6 @@ extension Ros2Introspection on Ros2Client {
         2 => Field.intAt(value, 'integer_value'),
         3 => Field.doubleAt(value, 'double_value'),
         4 => Field.stringAt(value, 'string_value'),
-        5 => value['byte_array_value'],
         6 => value['bool_array_value'],
         7 => value['integer_array_value'],
         8 => value['double_array_value'],

@@ -53,8 +53,8 @@ flutter run
 ## Tests
 
 ```bash
-cd packages/ros2_client           && dart test     # 366 tests, incl. 8 end-to-end
-cd packages/ros2_flutter          && flutter test  # 113 widget tests
+cd packages/ros2_client           && dart test     # 368 tests, incl. 8 end-to-end
+cd packages/ros2_flutter          && flutter test  # 120 widget tests
 cd packages/ros2_flutter/example  && flutter test  # 9 tests of the example app
 cd packages/ros2_msgs_common      && dart test     # 29 registration and distro tests
 ```

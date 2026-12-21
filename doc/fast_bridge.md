@@ -10,8 +10,9 @@ avoids it. `RosLinkStatus` and `LinkMonitor` show when it is happening.
 have installed with a different way of sending:
 
 - Each topic waits in a short queue of its own. For clouds, scans, images,
-  maps, paths and poses that queue holds only the newest message; for tf, logs
-  and everything else, the last 50.
+  maps, paths and poses that queue holds only the newest message; for tf,
+  joint states, logs and everything else, the last 50. Patches to a map wait
+  behind the map they belong to.
 - Service and action replies go first, and topics take turns.
 - Point clouds lose the padding bytes that belong to no field.
 - The WebSocket is compressed.

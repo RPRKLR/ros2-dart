@@ -43,7 +43,9 @@ class PackCloud(unittest.TestCase):
         short.width = 3
         organised = cloud([[1, 2, 3], [4, 5, 6]])
         organised.height, organised.width = 2, 1
-        for odd in (short, organised):
+        # What a filter publishes once the way is clear.
+        empty = cloud(np.empty((0, 3)))
+        for odd in (short, organised, empty):
             self.assertIs(pack_cloud(odd), odd)
 
 
@@ -69,6 +71,30 @@ class Queue(unittest.TestCase):
         queue.put(None, None, 'answer')
         self.assertEqual(self.take(queue, 5),
                          ['answer', 'tf0', 'log0', 'tf1', 'log1'])
+
+    def test_a_grid_goes_before_its_patches_and_replaces_older_ones(self):
+        queue = FreshQueue()
+        for kind, item in (('OccupancyGrid', 'g0'), ('Update', 'p0'),
+                           ('OccupancyGrid', 'g1'), ('Update', 'p1'),
+                           ('Update', 'p2')):
+            if kind == 'Update':
+                queue.put('/map_updates', 'OccupancyGridUpdate', item)
+            else:
+                queue.put('/map', kind, item)
+        self.assertEqual(self.take(queue, 3), ['g1', 'p1', 'p2'])
+
+    def test_joints_of_different_drivers_all_arrive(self):
+        queue = FreshQueue()
+        for item in ('gripper', 'arm'):
+            queue.put('/joint_states', 'JointState', item)
+        self.assertEqual(self.take(queue, 2), ['gripper', 'arm'])
+
+    def test_raw_bytes_count_as_their_type(self):
+        subscriber = mock.Mock(msg_class=PointCloud2)
+        with mock.patch.dict(fast_rosbridge.manager._subscribers,
+                             {'/cloud': subscriber}):
+            self.assertEqual(
+                fast_rosbridge._kind_of('/cloud', b'raw'), 'PointCloud2')
 
     def test_a_flood_of_small_messages_cannot_starve_the_map(self):
         queue = FreshQueue()

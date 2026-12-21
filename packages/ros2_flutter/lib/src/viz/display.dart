@@ -254,6 +254,11 @@ abstract class VizDisplay {
   /// Upper limit on messages per second, enforced by the bridge. 0 = all.
   double maxRate = 0;
 
+  /// [maxRate] as asked of the bridge; a display overrides it when losing a
+  /// message would do harm.
+  @protected
+  double get bridgeRate => maxRate;
+
   /// The settings the displays panel shows for this display.
   List<VizOption<Object>> get options => const [];
 
@@ -293,7 +298,7 @@ abstract class VizDisplay {
           // guess that delivers nothing. CBOR unless the type cannot go as
           // it, which the client works out.
           qos: QosProfile.auto,
-          throttleRate: maxRate > 0 ? (1000 / maxRate).round() : null,
+          throttleRate: bridgeRate > 0 ? (1000 / bridgeRate).round() : null,
           backpressure: Backpressure.latest,
         )
         .listen((message) => receive(message.data));
@@ -336,6 +341,12 @@ abstract class VizDisplay {
   @protected
   Duration get memory => Duration.zero;
 
+  /// A message is leaving the recorded history. With a [memory], keep what it
+  /// still contributes, and have [clear] start from that: a marker sent once
+  /// must survive looking back long after.
+  @protected
+  void onForgotten(Map<String, Object?> json) {}
+
   /// Shows what was on screen at [time], or the present when `null`.
   void showAt(DateTime? time) {
     var last = _history.length - 1;
@@ -371,7 +382,8 @@ abstract class VizDisplay {
     _received = _history.isNotEmpty;
   }
 
-  /// Forgets everything received, for a change of topic.
+  /// Forgets everything received, for a change of topic. Drop what
+  /// [onForgotten] kept before calling this.
   @mustCallSuper
   void forget() {
     _history.clear();
@@ -396,6 +408,14 @@ abstract class VizDisplay {
     }
     for (final record in _history.take(drop)) {
       _historyBytes -= record.bytes;
+      if (memory > Duration.zero) {
+        messageTime = record.at;
+        try {
+          onForgotten(record.body);
+        } on Object {
+          // Already reported when it was shown.
+        }
+      }
     }
     _history.removeRange(0, drop);
   }

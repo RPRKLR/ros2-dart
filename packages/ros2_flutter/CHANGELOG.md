@@ -15,8 +15,9 @@ From code: `rewindTo`, `goLive`, `viewTime`.
 * **Custom displays rewind too**, by getting their old messages in
   `onMessage` again. Draw with `resolve` or `VizScene.poseOf`, not with
   `scene.tf`, which knows only the present; use `messageTime` instead of
-  `DateTime.now()`; and override `memory` if older messages still shape what
-  you draw.
+  `DateTime.now()`; and override `memory` and `onForgotten` if older messages
+  still shape what you draw. `clear` now drops only what is drawn; `forget`
+  drops the recorded messages too.
 * **`RosLinkStatus`**: the measured round trip, "1.2 s late" on a link that
   trails the robot, "no answer" on one that is open and dead.
 * **`RosLivePlot`** and `RosTimeSeries`: a moving plot of the last 30 seconds,
@@ -26,7 +27,8 @@ From code: `rewindTo`, `goLive`, `viewTime`.
   hidden and resumes when it is back. `keepWhenHidden` exempts topics, for
   alerts; `hiddenGrace` (5 s) ignores a brief switch away.
 * **Costmaps stay current when Nav2 sends only changes**: the map display
-  applies `<topic>_updates`.
+  applies `<topic>_updates`. It then takes every whole grid too, whatever the
+  display's rate limit, since patches count from the newest one.
 * **`RosStatusColors` is a `ThemeExtension`**, so an app can set its own.
 * The 3D view's chips and buttons take their shape from the theme's
   `chipTheme` and `iconButtonTheme`.

@@ -440,7 +440,12 @@ class _Timeline extends StatelessWidget {
                     semanticFormatterCallback: (v) =>
                         '${(length - v).round()} seconds ago',
                     onChanged: (v) => scene.rewindTo(
-                      start.add(Duration(milliseconds: (v * 1000).round())),
+                      // The right end is the present, which has moved on
+                      // since this was built.
+                      v >= length
+                          ? null
+                          : start
+                              .add(Duration(milliseconds: (v * 1000).round())),
                     ),
                   ),
                 ),

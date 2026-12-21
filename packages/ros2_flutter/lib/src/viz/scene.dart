@@ -108,7 +108,10 @@ class VizScene extends ChangeNotifier {
   /// of all: localization stamps `map -> odom` into the future.
   RosTime? _robotStamp() {
     final buffer = tf.buffer;
-    for (String? f = baseFrame; f != null; f = buffer.parentOf(f)) {
+    final seen = <String>{}; // A misconfigured robot may publish a cycle.
+    for (String? f = baseFrame;
+        f != null && seen.add(f);
+        f = buffer.parentOf(f)) {
       final stamp = buffer.frameInfo(f)?.lastStamp;
       if (stamp != null) return stamp;
     }
