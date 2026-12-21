@@ -229,6 +229,26 @@ decode errors and the throttle. `diagnoseTopic` asks `rosapi` and tells apart
 no such topic, no publisher, a different type, and publishers whose messages
 do not arrive. It is on demand, since graph queries are slow on a busy robot.
 
+The bandwidth is uncompressed: with WebSocket compression the link carries
+less than that.
+
+### Is what I see current?
+
+`connected` means the socket is open. On a link slower than the robot's data,
+messages queue at the bridge, and the app shows the past, more of it every
+second, still connected. `LinkMonitor` measures it:
+
+```dart
+final link = LinkMonitor(ros);
+link.changes.listen((_) => print('${link.health.name} ${link.delay}'));
+// good 0:00:00.012 ... slow 0:00:02.310 ... stuck
+```
+
+The bridge is what queues, so the cure is there too: see
+[the fast bridge guide](https://github.com/RPRKLR/ros2-dart/blob/main/doc/fast_bridge.md).
+`holdSubscriptions()` and `releaseSubscriptions()` stop and restart what the
+bridge sends, for an app nobody is looking at.
+
 ### A read-only client
 
 ```dart
@@ -237,7 +257,7 @@ final ros = Ros2Client(uri, readOnly: true);
 
 For a monitor or debugger that must never act on the robot: `advertise`,
 `publishOnce`, `sendGoal`, `setParam` and service calls other than `rosapi`'s
-queries throw `ReadOnlyClientError`. The browser idle probe then uses
+queries and nodes' own parameter reads throw `ReadOnlyClientError`. The browser idle probe then uses
 `/rosapi/get_time` instead of publishing. It guards against mistakes in your
 own app, not against anything else on the network.
 
@@ -718,6 +738,12 @@ ROS 2 parameters belong to a node, so names are `<node>:<param>`:
 ```dart
 await ros.setParam('/turtlesim:background_r', 255);
 final value = await ros.getParam('/turtlesim:background_r'); // 255
+```
+
+All of one node's parameters, typed, in two calls to the node itself:
+
+```dart
+final params = await ros.nodeParameters('/controller_server');
 ```
 
 `listParams()` is a different story: `rosapi` queries every node in turn and

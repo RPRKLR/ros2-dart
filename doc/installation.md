@@ -73,6 +73,12 @@ Measured on 2.7.1 (Jazzy) and 4.2.1 (Lyrical):
   either direction (4.2.1). A custom message using one cannot be used over
   this bridge.
 
+### Links slower than the robot
+
+Stock rosbridge queues what a slow link cannot carry, and the app falls ever
+further behind. [The fast bridge](fast_bridge.md) is a script that runs the
+same rosbridge without that queue.
+
 ### Off the local network
 
 rosbridge has no authentication. Bind it to localhost with `address:=127.0.0.1`
@@ -95,9 +101,9 @@ ros2 node list           # /rosbridge_websocket and /rosapi
 
 ```yaml
 dependencies:
-  ros2_client: ^0.5.0        # pure Dart: topics, services, actions, TF
-  ros2_flutter: ^0.5.0       # optional: widgets
-  ros2_msgs_common: ^0.5.0   # optional: nav2, control, markers, diagnostics
+  ros2_client: ^0.6.0        # pure Dart: topics, services, actions, TF
+  ros2_flutter: ^0.6.0       # optional: widgets
+  ros2_msgs_common: ^0.6.0   # optional: nav2, control, markers, diagnostics
 ```
 
 `ros2_client` alone is enough for a console tool, a server, or a CLI. Add

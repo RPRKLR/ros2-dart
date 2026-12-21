@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0 (unreleased)
+
+Requires `ros2_client` 0.6.0. The messages are unchanged.
+
 ## 0.5.0
 
 Requires `ros2_client` 0.5.0.
