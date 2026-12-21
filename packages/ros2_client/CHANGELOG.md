@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.6.0 (unreleased)
+
+Checked against rosbridge 2.7.1 (Jazzy) and 4.2.1 (Lyrical) with
+`example/real_v060_check.dart`.
+
+* **`LinkMonitor`** measures the link instead of trusting the socket:
+  `good`, `slow` or `stuck`, and the round trip. A link slower than the
+  robot's data shows the past while the state still says `connected`.
+  `Ros2Client.ping` is the single measurement.
+* **`holdSubscriptions` / `releaseSubscriptions`** stop the bridge sending
+  topics, except those named, and bring them back, for an app nobody is
+  looking at.
+* **`nodeParameters(node)`** reads all of a node's parameters, typed, in two
+  calls to the node itself.
+* **A read-only client may read parameters** from nodes: `list_parameters`,
+  `get_parameters`, `describe_parameters` and `get_parameter_types`. Setting
+  them is still refused.
+* **`TopicStats.subscribedAt`**: when a subscription last started or
+  restarted. A latched publisher sends its history again then, old messages
+  that look new; `QosProfile.auto` now documents it.
+* `diagnoseTopic` names a ROS version mismatch between robot and bridge as a
+  possible cause of silence, with the bridge's distro (`bridgeDistro`).
+* `PointCloudReader.xyz` can skip filler points at the origin (`skipZero`)
+  and report which points it kept (`kept`).
+* `TfBuffer.lookupOrThrow(holdLast: true)` looks transforms up as they stood
+  at a past moment.
+* Documentation fixed: `TopicStats.bytesPerSecond` is **uncompressed**. With
+  WebSocket compression the link carries less.
+* Fixed: after a reconnect, a listener joining a latched topic could be
+  given its messages twice.
+
 ## 0.5.0
 
 Everything below was checked against real bridges, rosbridge 2.7.1 on Jazzy

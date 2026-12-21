@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:meta/meta.dart';
 
 import '../client.dart';
+import '../messages/conversions.dart';
+import '../messages/service.dart' show ServiceCallException;
 
 /// A topic name paired with its ROS type.
 @immutable
@@ -120,6 +122,7 @@ final class TopicDiagnosis {
     this.publishers = const [],
     this.subscribedType,
     this.publishedType,
+    this.bridgeDistro,
   });
 
   final String topic;
@@ -134,6 +137,10 @@ final class TopicDiagnosis {
   /// The type the graph reports for the topic, if it has one.
   final String? publishedType;
 
+  /// The ROS distro the bridge runs, looked up when [health] is
+  /// [TopicHealth.silent]; `null` if it was not or could not be.
+  final String? bridgeDistro;
+
   /// One sentence for a person, saying what is wrong and what to try.
   String get explanation => switch (health) {
         TopicHealth.receiving => 'Receiving.',
@@ -146,7 +153,10 @@ final class TopicDiagnosis {
         TopicHealth.silent => '${publishers.join(', ')} '
             '${publishers.length == 1 ? 'publishes' : 'publish'} $topic, '
             'but nothing has arrived. Most likely the QoS does not match '
-            '(try QosProfile.auto), or the publisher has not published yet.',
+            '(try QosProfile.auto), or the publisher has not published yet. '
+            'It is also possible that the robot runs another ROS version than '
+            'the bridge${bridgeDistro == null ? '' : ' ($bridgeDistro)'}: a '
+            'type that changed between versions is never delivered.',
       };
 
   @override
@@ -196,9 +206,18 @@ extension Ros2Introspection on Ros2Client {
     } else {
       health = TopicHealth.silent;
     }
+    String? distro;
+    if (health == TopicHealth.silent) {
+      try {
+        distro = await rosDistro();
+      } on ServiceCallException {
+        // Only a detail of the explanation.
+      }
+    }
     return TopicDiagnosis(
       topic: topic,
       health: health,
+      bridgeDistro: distro == '' ? null : distro,
       publishers: publishers,
       subscribedType: subscribed,
       publishedType: published,
@@ -438,6 +457,48 @@ extension Ros2Introspection on Ros2Client {
         timeout: timeout);
     return _strings(res['names']);
   }
+
+  /// Every parameter of [node] with its value, sorted by name: a `bool`,
+  /// `int`, `double`, `String`, a list of one of those, or `null` for one
+  /// declared without a value.
+  ///
+  /// Asks the node itself, in two calls, where [listParams] has `rosapi` ask
+  /// every node in the graph. Works on a read-only client.
+  Future<Map<String, Object?>> nodeParameters(String node,
+      {Duration timeout = const Duration(seconds: 10)}) async {
+    final listed = await callServiceJson('$node/list_parameters', const {},
+        type: 'rcl_interfaces/srv/ListParameters', timeout: timeout);
+    final names = _strings((listed['result'] as Map?)?['names'])..sort();
+    if (names.isEmpty) return const {};
+    final service = '$node/get_parameters';
+    final got = await callServiceJson(service, {'names': names},
+        type: 'rcl_interfaces/srv/GetParameters', timeout: timeout);
+    final values = got['values'];
+    // A node answers with nothing at all if any name is no longer declared.
+    if (values is! List || values.length != names.length) {
+      throw ServiceCallException(
+          service, 'its parameters changed while they were being read');
+    }
+    return {
+      for (final (i, value) in values.indexed)
+        names[i]: _parameterValue((value as Map).cast()),
+    };
+  }
+
+  /// The one field of an `rcl_interfaces/ParameterValue` its `type` names.
+  static Object? _parameterValue(Map<String, Object?> value) =>
+      switch (Field.intAt(value, 'type')) {
+        1 => Field.boolAt(value, 'bool_value'),
+        2 => Field.intAt(value, 'integer_value'),
+        3 => Field.doubleAt(value, 'double_value'),
+        4 => Field.stringAt(value, 'string_value'),
+        5 => value['byte_array_value'],
+        6 => value['bool_array_value'],
+        7 => value['integer_array_value'],
+        8 => value['double_array_value'],
+        9 => value['string_array_value'],
+        _ => null,
+      };
 
   /// Reads a parameter.
   ///

@@ -18,9 +18,17 @@ final class TopicStats {
     required this.decodeErrors,
     required this.throttleRate,
     required this.window,
+    this.subscribedAt,
   });
 
   final String topic;
+
+  /// When the bridge was last asked for this topic: on subscribing, and again
+  /// on every reconnect and resume. `null` while that has yet to happen.
+  ///
+  /// A latched publisher sends its history right after this, old messages
+  /// that look new. Compare a message's own stamp with it to tell them apart.
+  final DateTime? subscribedAt;
 
   /// Messages received from the bridge since subscribing.
   final int messageCount;
@@ -33,7 +41,11 @@ final class TopicStats {
 
   /// Bytes per second received over the last [window], counting each frame
   /// as it arrived: JSON text, or the CBOR binary, or a reassembled
-  /// fragmented message. This is what the topic costs the link.
+  /// fragmented message.
+  ///
+  /// **Uncompressed.** With WebSocket compression the link carries less, by
+  /// an amount the platform does not reveal: a lidar shown here at 6 Mbit/s
+  /// has been measured on a link carrying 1.1 in all.
   final double bytesPerSecond;
 
   /// When the latest message arrived, or `null` if none has.
@@ -75,6 +87,7 @@ final class TopicCounter {
 
   int messageCount = 0;
   int decodeErrors = 0;
+  DateTime? subscribedAt;
 
   /// Drops by listeners that have since gone, which would otherwise vanish
   /// from the total with them.
@@ -117,6 +130,7 @@ final class TopicCounter {
       decodeErrors: decodeErrors,
       throttleRate: throttleRate,
       window: window,
+      subscribedAt: subscribedAt,
     );
   }
 }
